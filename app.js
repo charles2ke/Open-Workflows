@@ -32,8 +32,14 @@ let zoom = 100;
 let evaluation = null;
 const $ = selector => document.querySelector(selector);
 const save = () => {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-  catch { toast('Unable to save in this browser. Check storage availability.'); }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    updateSaveStatus(true);
+    return true;
+  } catch {
+    updateSaveStatus(false);
+    return false;
+  }
 };
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 let toastTimer;
@@ -44,7 +50,16 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => element.classList.remove('show'), 3000);
 }
-function render() {
+function updateSaveStatus(saved) {
+  $('#save-status').innerHTML = saved ? '<span>✓</span> Saved locally' : '<span>!</span> Not saved';
+  $('#canvas-save-status').innerHTML = saved ? '<span class="green-dot"></span> All changes saved' : '<span class="save-warning">!</span> Changes not saved';
+  $('#save-status').classList.toggle('unsaved', !saved);
+  $('#canvas-save-status').classList.toggle('unsaved', !saved);
+}
+function saveWithFeedback(message) {
+  toast(save() ? message : 'Changes not saved. Check browser storage.');
+}
+function render(focusId) {
   $('#workflow-title').textContent = state.name;
   $('#breadcrumb-name').textContent = state.name;
   $('#run-count').textContent = state.runs.length;
@@ -55,24 +70,38 @@ function render() {
     element.classList.toggle('active', active);
     if (element.getAttribute('role') === 'tab') element.setAttribute('aria-selected', String(active));
   });
-  if (currentView === 'editor') renderEditor();
+  if (currentView === 'editor') renderEditor(focusId);
   if (currentView === 'activity') renderActivity();
   if (currentView === 'evaluation') renderEvaluation();
   if (currentView === 'monitor') renderMonitor();
 }
-function renderEditor() {
+function renderEditor(focusId) {
+  const flow = $('#flow');
+  const details = $('#step-details');
+  const activeElement = document.activeElement;
+  const editorHadFocus = flow.contains(activeElement) || details.contains(activeElement);
+  const focusTarget = focusId || (editorHadFocus ? activeElement.dataset.focusId : null);
+  const restoreFocus = () => {
+    if (!focusTarget) return;
+    const target = [...flow.querySelectorAll('[data-focus-id]'), ...details.querySelectorAll('[data-focus-id]')]
+      .find(element => element.dataset.focusId === focusTarget);
+    const selectedNode = [...flow.querySelectorAll('[data-focus-id]')]
+      .find(element => element.dataset.focusId === `step-${selectedId}`);
+    (target?.disabled ? selectedNode : target)?.focus();
+  };
   $('#flow').innerHTML = state.steps.map((step, index) => {
     const type = types[step.type];
     return `${index ? '<div class="connector"><span>+</span></div>' : ''}
-      <button class="flow-node ${step.id === selectedId ? 'selected' : ''}" data-step="${escapeHTML(step.id)}">
+      <button class="flow-node ${step.id === selectedId ? 'selected' : ''}" data-step="${escapeHTML(step.id)}" data-focus-id="step-${escapeHTML(step.id)}">
         <span class="node-icon ${step.type}">${type.icon}</span><span class="node-copy"><small>${type.label}</small><strong>${escapeHTML(step.name)}</strong></span><span class="node-dots">···</span>
       </button>`;
-  }).join('') + '<div class="connector"><span>+</span></div><button class="add-step" id="add-step">＋ &nbsp; Add a step</button>';
+  }).join('') + '<div class="connector"><span>+</span></div><button class="add-step" id="add-step" data-focus-id="add-step">＋ &nbsp; Add a step</button>';
   $('#flow').style.zoom = `${zoom}%`;
   $('#zoom-label').textContent = `${zoom}%`;
   const step = state.steps.find(item => item.id === selectedId);
   if (!step) {
     $('#step-details').innerHTML = '<p class="empty">Select a step to edit its details.</p>';
+    restoreFocus();
     return;
   }
   const type = types[step.type];
@@ -82,9 +111,10 @@ function renderEditor() {
     <label class="field"><span>Description</span><textarea id="step-description">${escapeHTML(step.description)}</textarea></label>
     <div class="detail-divider"></div>
     <label class="field"><span>${type.field}</span><textarea id="step-config">${escapeHTML(step.config)}</textarea><div class="field-hint">${step.type === 'condition' ? 'This local preview checks whether feedback is non-empty.' : step.type === 'agent' ? 'Instructions are saved with the step. The local preview uses a simple text summary, not an AI model.' : step.type === 'action' ? 'The local preview prepares an output; it does not send a message.' : 'This text is used as input when you run the local preview.'}</div></label>
-    <div class="detail-divider"></div><div class="detail-bottom"><button class="button secondary" id="move-up" ${index === 0 ? 'disabled' : ''}>↑ Move up</button><button class="button secondary" id="move-down" ${index === state.steps.length - 1 ? 'disabled' : ''}>↓ Move down</button><button class="button secondary" id="delete-step">Delete</button></div>`;
+    <div class="detail-divider"></div><div class="detail-bottom"><button class="button secondary" id="move-up" data-focus-id="move-up" ${index === 0 ? 'disabled' : ''}>↑ Move up</button><button class="button secondary" id="move-down" data-focus-id="move-down" ${index === state.steps.length - 1 ? 'disabled' : ''}>↓ Move down</button><button class="button secondary" id="delete-step" data-focus-id="delete-step">Delete</button></div>`;
   ['name', 'description', 'config'].forEach(field => $(`#step-${field}`).addEventListener('input', event => {
     step[field] = event.target.value;
+    evaluation = null;
     save();
     const node = document.querySelector(`[data-step="${step.id}"] .node-copy strong`);
     if (node) node.textContent = step.name;
@@ -95,12 +125,15 @@ function renderEditor() {
   $('#delete-step').onclick = () => {
     state.steps.splice(index, 1);
     selectedId = state.steps[Math.min(index, state.steps.length - 1)]?.id;
-    save(); render();
+    evaluation = null;
+    save(); render(selectedId ? `step-${selectedId}` : 'add-step');
   };
+  restoreFocus();
 }
 function moveStep(index, direction) {
   const target = index + direction;
   [state.steps[index], state.steps[target]] = [state.steps[target], state.steps[index]];
+  evaluation = null;
   save(); render();
 }
 function addStep(type) {
@@ -115,7 +148,10 @@ function addStep(type) {
   state.steps.push(step);
   selectedId = step.id;
   currentView = 'editor';
-  save(); render(); toast(`${name} added to your workflow`);
+  evaluation = null;
+  const saved = save();
+  render(`step-${step.id}`);
+  toast(saved ? `${name} added to your workflow` : 'Changes not saved. Check browser storage.');
 }
 function openModal(title, content) {
   $('#modal-title').textContent = title;
@@ -145,21 +181,24 @@ function renderMonitor() {
 function runWorkflow() {
   if (state.steps[0]?.type !== 'trigger') { toast('Add a trigger as the first step before running.'); return; }
   let output = '';
+  let feedback = '';
   let status = 'Completed';
   let processed = 0;
   for (const step of state.steps) {
     processed++;
-    if (step.type === 'trigger') output = step.config.trim();
+    if (step.type === 'trigger') { feedback = step.config.trim(); output = feedback; }
     if (step.type === 'agent' && output) {
       const sentiment = /\b(love|great|good|easy|excellent|happy)\b/i.test(output) ? 'positive' : /\b(bad|slow|poor|hate|broken|difficult)\b/i.test(output) ? 'negative' : 'neutral';
       output = `Summary: ${output.slice(0, 180)}${output.length > 180 ? '…' : ''} (sentiment: ${sentiment})`;
     }
-    if (step.type === 'condition' && !output) { status = 'Stopped'; output = 'Condition not met: feedback is empty.'; break; }
+    if (step.type === 'condition' && !feedback) { status = 'Stopped'; output = 'Condition not met: feedback is empty.'; break; }
     if (step.type === 'action') output = `${step.config || 'Output'}: ${output || '(empty)'}`;
   }
   state.runs.unshift({ id: id(), name: state.name, at: new Date().toISOString(), status, steps: processed, output });
   state.runs = state.runs.slice(0, 100);
-  save(); currentView = 'activity'; render(); toast('Local preview finished');
+  const saved = save();
+  currentView = 'activity'; render();
+  toast(saved ? 'Local preview finished' : 'Preview finished, but changes were not saved.');
 }
 document.addEventListener('click', event => {
   const view = event.target.closest('[data-view]');
@@ -174,7 +213,16 @@ document.addEventListener('click', event => {
   const restore = event.target.closest('[data-restore]');
   if (restore) {
     const version = state.versions.find(item => item.id === restore.dataset.restore);
-    if (version) { state.steps = copy(version.steps); selectedId = state.steps[0]?.id; save(); $('#modal').close(); currentView = 'editor'; render(); toast('Version restored'); }
+    if (version) {
+      state.steps = copy(version.steps);
+      selectedId = state.steps[0]?.id;
+      evaluation = null;
+      const saved = save();
+      $('#modal').close();
+      currentView = 'editor';
+      render(selectedId ? `step-${selectedId}` : 'add-step');
+      toast(saved ? 'Version restored' : 'Changes not saved. Check browser storage.');
+    }
   }
 });
 $('#run-button').onclick = runWorkflow;
@@ -184,7 +232,8 @@ $('#versions-button').onclick = () => {
   $('#save-version').onclick = () => {
     state.versions.unshift({ id: id(), number: (state.versions[0]?.number || 0) + 1, at: new Date().toISOString(), steps: copy(state.steps) });
     state.versions = state.versions.slice(0, 30);
-    save(); $('#modal').close(); toast('Version saved');
+    $('#modal').close();
+    saveWithFeedback('Version saved');
   };
 };
 $('#prompt-form').onsubmit = event => {
@@ -202,7 +251,10 @@ $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
 $('#reset-button').onclick = () => {
   if (confirm('Reset the demo? This removes your local workflow, versions, and run history.')) {
-    state = copy(defaults); selectedId = 'summarize'; evaluation = null; save(); render(); toast('Demo reset');
+    state = copy(defaults); selectedId = 'summarize'; evaluation = null;
+    const saved = save();
+    render('step-summarize');
+    toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');
   }
 };
 $('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or use the assistant to add a trigger, summary, condition, or notification. Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
