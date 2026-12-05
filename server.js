@@ -9,7 +9,15 @@ const files = {
 };
 
 http.createServer((request, response) => {
-  const file = files[new URL(request.url, 'http://localhost').pathname];
+  let pathname;
+  try {
+    pathname = new URL(request.url, 'http://localhost').pathname;
+  } catch {
+    response.writeHead(400);
+    response.end('Bad request');
+    return;
+  }
+  const file = files[pathname];
   if (!file) {
     response.writeHead(404);
     response.end('Not found');
