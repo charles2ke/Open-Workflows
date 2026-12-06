@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f9fc">
+  <title>Open Workflows — Workflow studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Open Workflows home"><span class="brand-mark">✳</span><span>open<span class="brand-light">workflows</span></span></a>
+      <div class="workspace-label">WORKSPACE <span>⌄</span></div>
+      <button class="workspace"><span class="workspace-icon">A</span><span><strong>Acme workspace</strong><small>Free plan</small></span><span class="chevrons">⌃<br>⌄</span></button>
+      <div class="nav-label">BUILD</div>
+      <nav class="navigation" aria-label="Main navigation">
+        <button class="nav-item active" data-view="editor"><span>▧</span> Workflows</button>
+        <button class="nav-item" data-view="activity"><span>◷</span> Run history</button>
+        <button class="nav-item" data-view="evaluation"><span>◫</span> Evaluations</button>
+      </nav>
+      <div class="nav-label observe-label">OBSERVE</div>
+      <nav class="navigation" aria-label="Observability">
+        <button class="nav-item" data-view="monitor"><span>▥</span> Monitoring</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="help-card"><div class="help-icon">✦</div><strong>Build something great</strong><p>Turn your repetitive tasks into workflows that work for you.</p><button id="help-button">Explore the studio <span>↗</span></button></div>
+        <div class="profile"><span class="avatar">JD</span><span><strong>Jamie Davis</strong><small>Workspace admin</small></span><span class="profile-more">···</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><div class="breadcrumbs"><span>Workspace</span><span class="slash">/</span><span>Workflows</span><span class="slash">/</span><strong id="breadcrumb-name">Customer feedback digest</strong></div><div class="top-actions"><span class="saved" id="save-status" aria-live="polite"><span>✓</span> Saved locally</span><button class="icon-button" id="header-help" aria-label="Help">?</button><span class="avatar small">JD</span></div></header>
+      <div class="page">
+        <div class="page-heading"><div><div class="eyebrow"><span class="back-arrow">←</span> ALL WORKFLOWS <span class="eyebrow-divider">/</span> WORKFLOW EDITOR</div><div class="title-row"><h1 id="workflow-title">Customer feedback digest</h1><span class="status-pill"><span>●</span> Local preview</span></div><p>Turn customer feedback into actionable insights, automatically.</p></div><div class="heading-actions"><button class="button secondary" id="versions-button"><span>◷</span> Version history</button><button class="button primary" id="run-button"><span>▷</span> Run workflow</button></div></div>
+        <div class="tabs" role="tablist" aria-label="Workflow sections">
+          <button class="tab active" data-view="editor" role="tab">Editor</button>
+          <button class="tab" data-view="activity" role="tab">Run history <span id="run-count">0</span></button>
+          <button class="tab" data-view="evaluation" role="tab">Evaluations</button>
+          <button class="tab" data-view="monitor" role="tab">Monitoring</button>
+        </div>
+
+        <section id="editor-view" class="view">
+          <div class="studio-heading"><div><h2>Workflow canvas <span class="info" title="Select a step to edit it">i</span></h2><p>Design your workflow, one step at a time.</p></div><div class="studio-actions"><span class="canvas-hint" id="canvas-save-status" aria-live="polite"><span class="green-dot"></span> All changes saved</span><button class="icon-button" id="reset-button" title="Reset demo" aria-label="Reset demo">↻</button><button class="icon-button" id="fit-button" title="Fit canvas" aria-label="Fit canvas">⌗</button></div></div>
+          <div class="editor-layout">
+            <div class="canvas" id="canvas"><div class="canvas-top"><span><span class="green-dot"></span> WORKFLOW START</span><span>✦ &nbsp; YOUR WORKFLOW</span></div><div class="flow" id="flow"></div><div class="canvas-controls"><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Zoom in">+</button><button id="fit-canvas" aria-label="Reset zoom">⌗</button></div><div class="canvas-caption">YOUR IDEAS, ON AUTOPILOT <span>✳</span></div></div>
+            <aside class="inspector"><div class="inspector-heading"><div><h3>Step details</h3><p>Configure your selected step</p></div><span class="inspector-menu">···</span></div><div id="step-details"></div></aside>
+          </div>
+          <div class="assistant-box"><div class="assistant-icon">✦</div><div class="assistant-content"><div class="assistant-title">Build with a little help <span>KEYWORD ASSISTANT</span></div><p>Describe a step to add, and we'll help build your flow.</p><form id="prompt-form"><input id="prompt" aria-label="Describe a workflow change" placeholder="e.g. Add a step to summarize feedback by sentiment..." required><button type="submit" aria-label="Apply workflow instruction">↑</button></form><div class="assistant-foot">✧ &nbsp; Try “add a condition” or “add a notification” <span>Natural language, meet workflow magic.</span></div></div></div>
+        </section>
+        <section id="activity-view" class="view hidden"></section>
+        <section id="evaluation-view" class="view hidden"></section>
+        <section id="monitor-view" class="view hidden"></section>
+      </div>
+    </main>
+  </div>
+  <dialog id="modal"><div class="modal-header"><h2 id="modal-title"></h2><button class="icon-button" id="close-modal" aria-label="Close">×</button></div><div id="modal-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <style>
+    .assistant-content input:focus-visible{outline:3px solid #6557e8;outline-offset:2px;border-radius:4px}
+    .saved.unsaved,.canvas-hint.unsaved{color:#a12622}
+    .save-warning{display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;background:#a12622;color:#fff;font-size:9px;font-weight:700;margin-right:5px}
+    .field-hint,.tab:not(.active),.tab span,.node-copy small,.assistant-content p,.assistant-foot,.canvas-hint,.saved,.workspace small,.profile small,.workspace-label,.nav-label,.inspector-heading p,.detail-type small,.list-row p,.panel>p,.metric small,.empty,#modal-content p,.assistant-content input::placeholder,.studio-heading p,.page-heading p,.breadcrumbs,.eyebrow,.canvas-top{color:#626b7f}
+  </style>
+  <script src="/app.js"></script>
+</body>
+</html>
