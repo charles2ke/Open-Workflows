@@ -12,6 +12,16 @@ npm start
 
 Open <http://localhost:3000>. Set `PORT` to use a different port.
 
+## Publish to GitHub Pages
+
+The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
+`index.html`, `styles.css` and `app.js` to
+<https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
+can also run it manually from the Actions tab. Before the first deployment, open
+the repository's **Settings → Pages** and set **Build and deployment → Source**
+to **GitHub Actions**. If you add another file that the page loads, add it to
+both the workflow and `server.js`.
+
 ## Using the studio
 
 Select a canvas step to edit, reorder, or delete it. Add a step using the canvas
