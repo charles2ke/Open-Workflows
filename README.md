@@ -2,6 +2,8 @@
 
 A browser-based workflow studio for exploring how to automate repetitive tasks.
 
+![Workflow editor with the canvas and step details panel](docs/screenshots/editor.png)
+
 ## Run locally
 
 Requires Node.js 18 or newer. From the repository directory, run:
@@ -31,6 +33,13 @@ button or a simple natural-language instruction such as “add a condition” or
 “add a notification”. Save snapshots in Version history and restore them later.
 Run a workflow to preview its output, inspect run history and monitoring metrics,
 or use Evaluations to check its basic structure.
+
+| Run history | Evaluations | Monitoring |
+| --- | --- | --- |
+| ![Run history showing a completed local preview run](docs/screenshots/run-history.png) | ![Evaluations showing passed structure checks](docs/screenshots/evaluations.png) | ![Monitoring dashboard with run metrics and recent activity](docs/screenshots/monitoring.png) |
+
+Screenshots are stored in [`docs/screenshots`](docs/screenshots) and show the
+default demo workflow after one run.
 
 This is a local prototype, not a distributed execution service. Workflows,
 versions and runs are saved in the current browser's local storage and can be
