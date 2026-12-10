@@ -14,6 +14,24 @@ npm start
 
 Open <http://localhost:3000>. Set `PORT` to use a different port.
 
+## Benchmark
+
+To measure how quickly and reliably the local server returns the page files, run:
+
+```sh
+npm run bench
+```
+
+The script starts `server.js` on a free port and requests `/`, `/styles.css`
+and `/app.js` 500 times each, with 10 requests in flight at a time. For each
+path it prints the number of successful responses, latency percentiles
+(p50/p95/p99/max) and requests per second. A request succeeds only if it returns
+status 200 with a non-empty body. If any request fails, the script exits with a
+non-zero code. Set `BENCH_REQUESTS` and `BENCH_CONCURRENCY` to change the number
+of requests and how many run at once. Results depend on the machine. The script
+measures only the local Node server, not GitHub Pages or how long the browser
+takes to render the page.
+
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
@@ -27,6 +45,12 @@ open the failed run in the Actions tab and choose **Re-run jobs**. If you add
 another file that the page loads, add it to both the workflow and `server.js`.
 
 ## Using the studio
+
+The studio uses a dark theme by default. If your system prefers a light theme,
+the studio starts in light mode instead. Use the sun or moon button in the top
+bar to switch themes. Your choice is saved in this browser.
+
+![Workflow editor in light theme](docs/screenshots/editor-light.png)
 
 Select a canvas step to edit, reorder, or delete it. Add a step using the canvas
 button or a simple natural-language instruction such as “add a condition” or

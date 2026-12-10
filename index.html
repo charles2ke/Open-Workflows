@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f9fc">
+  <meta name="theme-color" content="#07080f">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('open-workflows-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch{document.documentElement.dataset.theme='dark'}</script>
   <title>Open Workflows — Workflow studio</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -31,7 +32,7 @@
     </aside>
 
     <main class="main">
-      <header class="topbar"><div class="breadcrumbs"><span>Workspace</span><span class="slash">/</span><span>Workflows</span><span class="slash">/</span><strong id="breadcrumb-name">Customer feedback digest</strong></div><div class="top-actions"><span class="saved" id="save-status" aria-live="polite"><span>✓</span> Saved locally</span><button class="icon-button" id="header-help" aria-label="Help">?</button><span class="avatar small">JD</span></div></header>
+      <header class="topbar"><div class="breadcrumbs"><span>Workspace</span><span class="slash">/</span><span>Workflows</span><span class="slash">/</span><strong id="breadcrumb-name">Customer feedback digest</strong></div><div class="top-actions"><span class="saved" id="save-status" aria-live="polite"><span>✓</span> Saved locally</span><button class="icon-button" id="theme-toggle" aria-label="Switch to light theme" title="Toggle theme"><span class="theme-dark">☀</span><span class="theme-light">☾</span></button><button class="icon-button" id="header-help" aria-label="Help">?</button><span class="avatar small">JD</span></div></header>
       <div class="page">
         <div class="page-heading"><div><div class="eyebrow"><span class="back-arrow">←</span> ALL WORKFLOWS <span class="eyebrow-divider">/</span> WORKFLOW EDITOR</div><div class="title-row"><h1 id="workflow-title">Customer feedback digest</h1><span class="status-pill"><span>●</span> Local preview</span></div><p>Turn customer feedback into actionable insights, automatically.</p></div><div class="heading-actions"><button class="button secondary" id="versions-button"><span>◷</span> Version history</button><button class="button primary" id="run-button"><span>▷</span> Run workflow</button></div></div>
         <div class="tabs" role="tablist" aria-label="Workflow sections">
@@ -57,12 +58,6 @@
   </div>
   <dialog id="modal"><div class="modal-header"><h2 id="modal-title"></h2><button class="icon-button" id="close-modal" aria-label="Close">×</button></div><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <style>
-    .assistant-content input:focus-visible{outline:3px solid #6557e8;outline-offset:2px;border-radius:4px}
-    .saved.unsaved,.canvas-hint.unsaved{color:#a12622}
-    .save-warning{display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;background:#a12622;color:#fff;font-size:9px;font-weight:700;margin-right:5px}
-    .field-hint,.tab:not(.active),.tab span,.node-copy small,.assistant-content p,.assistant-foot,.canvas-hint,.saved,.workspace small,.profile small,.workspace-label,.nav-label,.inspector-heading p,.detail-type small,.list-row p,.panel>p,.metric small,.empty,#modal-content p,.assistant-content input::placeholder,.studio-heading p,.page-heading p,.breadcrumbs,.eyebrow,.canvas-top{color:#626b7f}
-  </style>
   <script src="app.js"></script>
 </body>
 </html>
