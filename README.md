@@ -21,8 +21,10 @@ The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
-to **GitHub Actions**. If you add another file that the page loads, add it to
-both the workflow and `server.js`.
+to **GitHub Actions**. GitHub Pages sometimes reports “Deployment failed, try
+again later”, so the workflow retries the deployment once. If it still fails,
+open the failed run in the Actions tab and choose **Re-run jobs**. If you add
+another file that the page loads, add it to both the workflow and `server.js`.
 
 ## Using the studio
 
