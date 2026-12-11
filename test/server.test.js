@@ -1,0 +1,155 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const zlib = require('node:zlib');
+const { createServer, acceptedEncodings, matchesETag } = require('../server');
+
+const root = path.join(__dirname, '..');
+
+function request(port, options = {}) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, agent: false, ...options }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+}
+
+async function withServer(run) {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await run(server.address().port, server);
+  } finally {
+    await server.shutdown(1000);
+  }
+}
+
+const freePort = () => new Promise((resolve, reject) => {
+  const server = net.createServer().listen(0, () => {
+    const { port } = server.address();
+    server.close(() => resolve(port));
+  }).on('error', reject);
+});
+
+test('serves each page file with its content type and security headers', () => withServer(async port => {
+  for (const [pathname, file, type] of [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript']]) {
+    const response = await request(port, { path: pathname });
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], new RegExp(`^${type}`));
+    assert.deepEqual(response.body, fs.readFileSync(path.join(root, file)));
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+    assert.equal(response.headers['x-frame-options'], 'DENY');
+    assert.ok(response.headers['content-security-policy']);
+    assert.equal(response.headers['cache-control'], 'no-cache');
+    assert.ok(response.headers.etag);
+  }
+}));
+
+test('allows the inline theme script in index.html through the CSP', () => withServer(async port => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const digest = crypto.createHash('sha256').update(script).digest('base64');
+  const response = await request(port, { path: '/' });
+  assert.ok(response.headers['content-security-policy'].includes(`'sha256-${digest}'`));
+}));
+
+test('compresses responses when the client accepts it', () => withServer(async port => {
+  const original = fs.readFileSync(path.join(root, 'app.js'));
+  const br = await request(port, { path: '/app.js', headers: { 'Accept-Encoding': 'gzip, deflate, br' } });
+  assert.equal(br.headers['content-encoding'], 'br');
+  assert.equal(br.headers.vary, 'Accept-Encoding');
+  assert.deepEqual(zlib.brotliDecompressSync(br.body), original);
+
+  const gzip = await request(port, { path: '/app.js', headers: { 'Accept-Encoding': 'gzip, br;q=0' } });
+  assert.equal(gzip.headers['content-encoding'], 'gzip');
+  assert.deepEqual(zlib.gunzipSync(gzip.body), original);
+
+  const identity = await request(port, { path: '/app.js', headers: { 'Accept-Encoding': 'identity' } });
+  assert.equal(identity.headers['content-encoding'], undefined);
+  assert.deepEqual(identity.body, original);
+}));
+
+test('returns 304 when the ETag matches', () => withServer(async port => {
+  const first = await request(port, { path: '/styles.css' });
+  const second = await request(port, { path: '/styles.css', headers: { 'If-None-Match': first.headers.etag } });
+  assert.equal(second.status, 304);
+  assert.equal(second.body.length, 0);
+  const changed = await request(port, { path: '/styles.css', headers: { 'If-None-Match': '"other"' } });
+  assert.equal(changed.status, 200);
+}));
+
+test('answers HEAD without a body and rejects other methods', () => withServer(async port => {
+  const head = await request(port, { path: '/', method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.ok(Number(head.headers['content-length']) > 0);
+  assert.equal(head.body.length, 0);
+  const post = await request(port, { path: '/', method: 'POST' });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.allow, 'GET, HEAD');
+}));
+
+test('returns 404 for unknown paths and does not serve other files', () => withServer(async port => {
+  for (const pathname of ['/missing', '/server.js', '/package.json', '/../server.js', '/%2e%2e/server.js']) {
+    assert.equal((await request(port, { path: pathname })).status, 404, pathname);
+  }
+}));
+
+test('reports health and readiness, and readiness fails while shutting down', () => withServer(async (port, server) => {
+  const health = await request(port, { path: '/healthz' });
+  assert.equal(health.status, 200);
+  assert.deepEqual(JSON.parse(health.body), { status: 'ok' });
+  assert.equal((await request(port, { path: '/readyz' })).status, 200);
+  // Start a request, begin shutting down while it is in flight, then finish it.
+  const socket = net.connect(port, '127.0.0.1');
+  await new Promise(resolve => socket.once('connect', resolve));
+  socket.write('GET /readyz HTTP/1.1\r\nHost: localhost\r\n');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const shutdown = server.shutdown(1000);
+  let raw = '';
+  socket.on('data', chunk => { raw += chunk; });
+  const closed = new Promise(resolve => socket.on('close', resolve));
+  socket.write('\r\n');
+  await closed;
+  assert.match(raw, /^HTTP\/1\.1 503/);
+  assert.match(raw, /connection: close/i);
+  assert.match(raw, /"shutting down"/);
+  await shutdown;
+}));
+
+test('parses Accept-Encoding and If-None-Match headers', () => {
+  assert.deepEqual([...acceptedEncodings('gzip;q=0.5, br;q=0, *')], ['gzip', '*']);
+  assert.deepEqual([...acceptedEncodings(undefined)], []);
+  assert.equal(matchesETag('W/"abc", "def"', '"abc"'), true);
+  assert.equal(matchesETag('*', '"abc"'), true);
+  assert.equal(matchesETag('"xyz"', '"abc"'), false);
+});
+
+test('shuts down cleanly on SIGTERM, including with multiple workers', async () => {
+  for (const workers of ['1', '2']) {
+    const port = await freePort();
+    const child = spawn(process.execPath, [path.join(root, 'server.js')], { env: { ...process.env, PORT: String(port), WEB_CONCURRENCY: workers } });
+    let output = '';
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Server did not start: ${output}`)), 5000);
+      child.stdout.on('data', data => {
+        output += data;
+        if (output.includes('running')) { clearTimeout(timer); resolve(); }
+      });
+      child.on('exit', code => { clearTimeout(timer); reject(new Error(`Server exited with code ${code}: ${output}`)); });
+    });
+    assert.equal((await request(port, { path: '/healthz' })).status, 200);
+    child.removeAllListeners('exit');
+    const code = await new Promise(resolve => {
+      child.on('exit', resolve);
+      child.kill('SIGTERM');
+    });
+    assert.equal(code, 0, `WEB_CONCURRENCY=${workers}`);
+  }
+});

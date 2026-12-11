@@ -14,6 +14,47 @@ npm start
 
 Open <http://localhost:3000>. Set `PORT` to use a different port.
 
+## Server
+
+`server.js` has no dependencies. It serves only `index.html`, `styles.css` and
+`app.js`; every other path returns 404.
+
+- **From memory:** it reads the files once at startup and keeps identity, gzip
+  and Brotli versions in memory. Clients that send `Accept-Encoding` get the
+  smallest version they accept. Restart the server after you change a file.
+- **Caching:** responses include an `ETag` and `Cache-Control: no-cache`, so
+  browsers revalidate and get `304 Not Modified` when nothing has changed.
+- **Methods:** only `GET` and `HEAD` are allowed; other methods return `405`.
+- **Security headers:** a Content Security Policy that allows only the page's
+  own files, its inline theme script (by hash) and Google Fonts. Responses also
+  include `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
+  `Cross-Origin-Opener-Policy`. If the page starts loading something from
+  another origin, update the policy in `server.js`.
+- **Health checks:** `GET /healthz` returns 200 while the process is running.
+  `GET /readyz` returns 200 when the server can take traffic, and 503 once it
+  is shutting down.
+- **Graceful shutdown:** on `SIGTERM` or `SIGINT` it stops accepting
+  connections, lets in-flight requests finish and then exits. Requests that are
+  still running after `SHUTDOWN_TIMEOUT_MS` (default 10000) are closed.
+- **Timeouts:** `HEADERS_TIMEOUT_MS` (default 10000), `REQUEST_TIMEOUT_MS`
+  (default 30000) and `KEEP_ALIVE_TIMEOUT_MS` (default 5000). Behind a load
+  balancer, set `KEEP_ALIVE_TIMEOUT_MS` higher than the balancer's idle timeout.
+- **Multiple CPU cores:** set `WEB_CONCURRENCY` to a number of worker processes,
+  or to `auto` for one per available CPU. The default is a single process. If a
+  worker crashes after it starts, it is replaced. Extra workers help only when
+  one process is CPU-bound; for a few small static files, a CDN or GitHub Pages
+  usually scales better than adding workers.
+
+## Test
+
+```sh
+npm test
+```
+
+Uses Node's built-in test runner. The [CI](.github/workflows/ci.yml) workflow
+runs the tests and the benchmark on Node.js 18, 20, 22 and 24 for every pull
+request and every push to `main`.
+
 ## Benchmark
 
 To measure how quickly and reliably the local server returns the page files, run:
