@@ -258,4 +258,15 @@ $('#reset-button').onclick = () => {
   }
 };
 $('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or use the assistant to add a trigger, summary, condition, or notification. Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f4f5fb' : '#07080f';
+  $('#theme-toggle').setAttribute('aria-label', `Switch to ${theme === 'light' ? 'dark' : 'light'} theme`);
+}
+$('#theme-toggle').onclick = () => {
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  applyTheme(theme);
+  try { localStorage.setItem('open-workflows-theme', theme); } catch {}
+};
+applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 render();
