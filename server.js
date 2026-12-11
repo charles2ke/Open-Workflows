@@ -226,7 +226,7 @@ function workerCount() {
 function startPrimary(port, count) {
   let stopping = false;
   let announced = false;
-  const fork = () => cluster.fork();
+  const fork = () => { if (!stopping) cluster.fork(); };
   const listening = new Set();
   cluster.on('listening', worker => {
     listening.add(worker.id);
