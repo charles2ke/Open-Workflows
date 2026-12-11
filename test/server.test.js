@@ -76,6 +76,16 @@ test('compresses responses when the client accepts it', () => withServer(async p
   assert.deepEqual(identity.body, original);
 }));
 
+test('respects explicit encoding exclusions and rejects unacceptable representations', () => withServer(async port => {
+  const excluded = await request(port, { path: '/app.js', headers: { 'Accept-Encoding': 'gzip, br;q=0, *;q=0.5' } });
+  assert.equal(excluded.status, 200);
+  assert.equal(excluded.headers['content-encoding'], 'gzip');
+
+  const unacceptable = await request(port, { path: '/app.js', headers: { 'Accept-Encoding': 'br;q=0, gzip;q=0, identity;q=0' } });
+  assert.equal(unacceptable.status, 406);
+  assert.equal(unacceptable.headers.vary, 'Accept-Encoding');
+}));
+
 test('returns 304 when the ETag matches', () => withServer(async port => {
   const first = await request(port, { path: '/styles.css' });
   const second = await request(port, { path: '/styles.css', headers: { 'If-None-Match': first.headers.etag } });
@@ -124,7 +134,7 @@ test('reports health and readiness, and readiness fails while shutting down', ()
 }));
 
 test('parses Accept-Encoding and If-None-Match headers', () => {
-  assert.deepEqual([...acceptedEncodings('gzip;q=0.5, br;q=0, *')], ['gzip', '*']);
+  assert.deepEqual([...acceptedEncodings('gzip;q=0.5, br;q=0, *')], [['gzip', 0.5], ['br', 0], ['*', 1]]);
   assert.deepEqual([...acceptedEncodings(undefined)], []);
   assert.equal(matchesETag('W/"abc", "def"', '"abc"'), true);
   assert.equal(matchesETag('*', '"abc"'), true);
@@ -137,7 +147,10 @@ test('shuts down cleanly on SIGTERM, including with multiple workers', async () 
     const child = spawn(process.execPath, [path.join(root, 'server.js')], { env: { ...process.env, PORT: String(port), WEB_CONCURRENCY: workers } });
     let output = '';
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`Server did not start: ${output}`)), 5000);
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`Server did not start: ${output}`));
+      }, 5000);
       child.stdout.on('data', data => {
         output += data;
         if (output.includes('running')) { clearTimeout(timer); resolve(); }

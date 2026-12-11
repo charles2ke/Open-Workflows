@@ -66,23 +66,34 @@ function loadAssets(root = __dirname) {
 }
 
 function acceptedEncodings(header = '') {
-  const accepted = new Set();
+  const accepted = new Map();
   for (const part of String(header).toLowerCase().split(',')) {
     const [name, ...params] = part.trim().split(';');
     const q = params.map(param => param.trim()).find(param => param.startsWith('q='));
-    if (name && (!q || Number(q.slice(2)) > 0)) accepted.add(name.trim());
+    const quality = q ? Number(q.slice(2)) : 1;
+    if (name && Number.isFinite(quality) && quality >= 0 && quality <= 1) accepted.set(name.trim(), quality);
   }
   return accepted;
 }
 
 function chooseVariant(asset, acceptEncoding) {
+  if (acceptEncoding === undefined) return ['identity', asset.variants.identity];
   const accepted = acceptedEncodings(acceptEncoding);
-  for (const encoding of ['br', 'gzip']) {
-    if ((accepted.has(encoding) || accepted.has('*')) && asset.variants[encoding].body.length < asset.variants.identity.body.length) {
-      return [encoding, asset.variants[encoding]];
-    }
+  const wildcard = accepted.get('*');
+  const quality = encoding => {
+    if (accepted.has(encoding)) return accepted.get(encoding);
+    if (encoding === 'identity') return wildcard === 0 ? 0 : 1;
+    return wildcard ?? 0;
+  };
+  const candidates = ['br', 'gzip', 'identity']
+    .map(encoding => [encoding, asset.variants[encoding], quality(encoding)])
+    .filter(([encoding, variant, q]) => q > 0 && (encoding === 'identity' || variant.body.length < asset.variants.identity.body.length))
+    .sort((a, b) => b[2] - a[2]);
+  if (candidates.length) {
+    const [encoding, variant] = candidates[0];
+    return [encoding, variant];
   }
-  return ['identity', asset.variants.identity];
+  return null;
 }
 
 function matchesETag(header, etag) {
@@ -141,7 +152,12 @@ function createServer(options = {}) {
         return;
       }
 
-      const [encoding, variant] = chooseVariant(asset, request.headers['accept-encoding']);
+      const selected = chooseVariant(asset, request.headers['accept-encoding']);
+      if (!selected) {
+        send(request, response, 406, 'Not acceptable', { Vary: 'Accept-Encoding' });
+        return;
+      }
+      const [encoding, variant] = selected;
       const assetHeaders = {
         ...headers,
         'Cache-Control': 'no-cache',
