@@ -1,6 +1,10 @@
 const http = require('node:http');
+const cluster = require('node:cluster');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -8,28 +12,274 @@ const files = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
 };
 
-http.createServer((request, response) => {
-  let pathname;
-  try {
-    pathname = new URL(request.url, 'http://localhost').pathname;
-  } catch {
-    response.writeHead(400);
-    response.end('Bad request');
-    return;
+const numberFromEnv = (name, fallback) => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+};
+
+const hash = (content, encoding) => crypto.createHash('sha256').update(content).digest(encoding);
+
+function inlineScriptHashes(html) {
+  return [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/gi)].map(match => `'sha256-${hash(match[1], 'base64')}'`);
+}
+
+function securityHeaders(scriptHashes) {
+  const csp = [
+    "default-src 'none'",
+    `script-src 'self' ${scriptHashes.join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    'font-src https://fonts.gstatic.com',
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+  return {
+    'Content-Security-Policy': csp,
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  };
+}
+
+// Reads every asset once and prepares identity, gzip and brotli versions so
+// requests are served from memory without disk access or per-request compression.
+function loadAssets(root = __dirname) {
+  const assets = new Map();
+  let scriptHashes = [];
+  for (const [pathname, [file, type]] of Object.entries(files)) {
+    const content = fs.readFileSync(path.join(root, file));
+    if (file === 'index.html') scriptHashes = inlineScriptHashes(content.toString('utf8'));
+    const tag = hash(content, 'base64url').slice(0, 27);
+    assets.set(pathname, {
+      type,
+      variants: {
+        br: { body: zlib.brotliCompressSync(content, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: content.length } }), etag: `"${tag}-br"` },
+        gzip: { body: zlib.gzipSync(content, { level: 9 }), etag: `"${tag}-gz"` },
+        identity: { body: content, etag: `"${tag}"` },
+      },
+    });
   }
-  const file = files[pathname];
-  if (!file) {
-    response.writeHead(404);
-    response.end('Not found');
-    return;
+  return { assets, headers: securityHeaders(scriptHashes) };
+}
+
+function acceptedEncodings(header = '') {
+  const accepted = new Map();
+  for (const part of String(header).toLowerCase().split(',')) {
+    const [name, ...params] = part.trim().split(';');
+    const q = params.map(param => param.trim()).find(param => param.startsWith('q='));
+    const quality = q ? Number(q.slice(2)) : 1;
+    if (name && Number.isFinite(quality) && quality >= 0 && quality <= 1) accepted.set(name.trim(), quality);
   }
-  fs.readFile(path.join(__dirname, file[0]), (error, content) => {
-    if (error) {
-      response.writeHead(500);
-      response.end('Unable to load application');
+  return accepted;
+}
+
+function chooseVariant(asset, acceptEncoding) {
+  if (acceptEncoding === undefined) return ['identity', asset.variants.identity];
+  const accepted = acceptedEncodings(acceptEncoding);
+  const wildcard = accepted.get('*');
+  const quality = encoding => {
+    if (accepted.has(encoding)) return accepted.get(encoding);
+    if (encoding === 'identity') return wildcard === 0 ? 0 : 1;
+    return wildcard ?? 0;
+  };
+  const candidates = ['br', 'gzip', 'identity']
+    .map(encoding => [encoding, asset.variants[encoding], quality(encoding)])
+    .filter(([encoding, variant, q]) => q > 0 && (encoding === 'identity' || variant.body.length < asset.variants.identity.body.length))
+    .sort((a, b) => b[2] - a[2]);
+  if (candidates.length) {
+    const [encoding, variant] = candidates[0];
+    return [encoding, variant];
+  }
+  return null;
+}
+
+function matchesETag(header, etag) {
+  if (!header) return false;
+  return String(header).split(',').some(value => {
+    const candidate = value.trim().replace(/^W\//, '');
+    return candidate === '*' || candidate === etag;
+  });
+}
+
+function createServer(options = {}) {
+  const { assets, headers } = loadAssets(options.root);
+  let shuttingDown = false;
+
+  const send = (request, response, status, body, extraHeaders = {}) => {
+    const payload = Buffer.from(body);
+    response.writeHead(status, {
+      ...headers,
+      'Cache-Control': 'no-store',
+      'Content-Length': payload.length,
+      'Content-Type': 'text/plain; charset=utf-8',
+      ...(shuttingDown ? { Connection: 'close' } : {}),
+      ...extraHeaders,
+    });
+    response.end(request.method === 'HEAD' ? undefined : payload);
+  };
+
+  const server = http.createServer((request, response) => {
+    try {
+      let pathname;
+      try {
+        pathname = new URL(request.url, 'http://localhost').pathname;
+      } catch {
+        send(request, response, 400, 'Bad request');
+        return;
+      }
+
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        send(request, response, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
+        return;
+      }
+
+      if (pathname === '/healthz') {
+        send(request, response, 200, JSON.stringify({ status: 'ok' }), { 'Content-Type': 'application/json' });
+        return;
+      }
+      if (pathname === '/readyz') {
+        const ready = !shuttingDown;
+        send(request, response, ready ? 200 : 503, JSON.stringify({ status: ready ? 'ready' : 'shutting down' }), { 'Content-Type': 'application/json' });
+        return;
+      }
+
+      const asset = assets.get(pathname);
+      if (!asset) {
+        send(request, response, 404, 'Not found');
+        return;
+      }
+
+      const selected = chooseVariant(asset, request.headers['accept-encoding']);
+      if (!selected) {
+        send(request, response, 406, 'Not acceptable', { Vary: 'Accept-Encoding' });
+        return;
+      }
+      const [encoding, variant] = selected;
+      const assetHeaders = {
+        ...headers,
+        'Cache-Control': 'no-cache',
+        ETag: variant.etag,
+        Vary: 'Accept-Encoding',
+        ...(shuttingDown ? { Connection: 'close' } : {}),
+      };
+      if (matchesETag(request.headers['if-none-match'], variant.etag)) {
+        response.writeHead(304, assetHeaders);
+        response.end();
+        return;
+      }
+      response.writeHead(200, {
+        ...assetHeaders,
+        'Content-Length': variant.body.length,
+        'Content-Type': asset.type,
+        ...(encoding === 'identity' ? {} : { 'Content-Encoding': encoding }),
+      });
+      response.end(request.method === 'HEAD' ? undefined : variant.body);
+    } catch (error) {
+      console.error('Request failed:', error);
+      if (!response.headersSent) send(request, response, 500, 'Internal server error');
+      else response.destroy(error);
+    }
+  });
+
+  server.headersTimeout = numberFromEnv('HEADERS_TIMEOUT_MS', 10000);
+  server.requestTimeout = numberFromEnv('REQUEST_TIMEOUT_MS', 30000);
+  server.keepAliveTimeout = numberFromEnv('KEEP_ALIVE_TIMEOUT_MS', 5000);
+
+  // Stops accepting connections, reports not ready, lets in-flight requests
+  // finish and closes idle keep-alive connections.
+  server.shutdown = (timeoutMs = numberFromEnv('SHUTDOWN_TIMEOUT_MS', 10000)) => new Promise(resolve => {
+    if (shuttingDown) {
+      resolve();
       return;
     }
-    response.writeHead(200, { 'Content-Type': file[1], 'X-Content-Type-Options': 'nosniff' });
-    response.end(content);
+    shuttingDown = true;
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+      resolve();
+    }, timeoutMs);
+    timer.unref();
+    server.close(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+    server.closeIdleConnections();
   });
-}).listen(process.env.PORT || 3000, () => console.log(`Open Workflows running on http://localhost:${process.env.PORT || 3000}`));
+
+  return server;
+}
+
+function startWorker(port, announce) {
+  const server = createServer();
+  server.on('error', error => {
+    console.error(`Server error: ${error.message}`);
+    process.exit(1);
+  });
+  server.listen(port, () => {
+    if (announce) console.log(`Open Workflows running on http://localhost:${port}`);
+  });
+  const stop = async signal => {
+    if (announce) console.log(`Received ${signal}, shutting down`);
+    await server.shutdown();
+    process.exit(0);
+  };
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+  process.on('unhandledRejection', error => {
+    console.error('Unhandled rejection:', error);
+  });
+  return server;
+}
+
+function workerCount() {
+  const value = process.env.WEB_CONCURRENCY;
+  if (value === 'auto') return os.availableParallelism();
+  return Math.max(1, Math.floor(Number(value)) || 1);
+}
+
+function startPrimary(port, count) {
+  let stopping = false;
+  let announced = false;
+  const fork = () => { if (!stopping) cluster.fork(); };
+  const listening = new Set();
+  cluster.on('listening', worker => {
+    listening.add(worker.id);
+    if (!announced) {
+      announced = true;
+      console.log(`Open Workflows running on http://localhost:${port} with ${count} workers`);
+    }
+  });
+  cluster.on('exit', (worker, code, signal) => {
+    if (stopping) {
+      if (Object.keys(cluster.workers).length === 0) process.exit(0);
+      return;
+    }
+    if (!listening.delete(worker.id)) {
+      console.error(`Worker ${worker.process.pid} exited (${signal || code}) before it started listening`);
+      process.exit(1);
+    }
+    console.error(`Worker ${worker.process.pid} exited (${signal || code}), starting a replacement`);
+    setTimeout(fork, 1000);
+  });
+  const stop = signal => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`Received ${signal}, shutting down workers`);
+    for (const worker of Object.values(cluster.workers)) worker.process.kill('SIGTERM');
+    setTimeout(() => process.exit(0), numberFromEnv('SHUTDOWN_TIMEOUT_MS', 10000) + 1000).unref();
+  };
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+  for (let i = 0; i < count; i++) fork();
+}
+
+if (require.main === module) {
+  const port = process.env.PORT || 3000;
+  const count = workerCount();
+  if (count > 1 && cluster.isPrimary) startPrimary(port, count);
+  else startWorker(port, !cluster.isWorker);
+}
+
+module.exports = { createServer, loadAssets, acceptedEncodings, matchesETag };

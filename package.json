@@ -4,9 +4,13 @@
   "description": "Agent workflows creator to automate manual repetitive tasks",
   "scripts": {
     "start": "node server.js",
+    "test": "node --test",
     "bench": "node bench.js"
   },
   "keywords": [],
   "author": "",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18.17"
+  }
 }
