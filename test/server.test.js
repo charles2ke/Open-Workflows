@@ -54,7 +54,7 @@ test('serves each page file with its content type and security headers', () => w
 
 test('allows the inline theme script in index.html through the CSP', () => withServer(async port => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const script = html.match(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
   const digest = crypto.createHash('sha256').update(script).digest('base64');
   const response = await request(port, { path: '/' });
   assert.ok(response.headers['content-security-policy'].includes(`'sha256-${digest}'`));

@@ -20,7 +20,7 @@ const numberFromEnv = (name, fallback) => {
 const hash = (content, encoding) => crypto.createHash('sha256').update(content).digest(encoding);
 
 function inlineScriptHashes(html) {
-  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => `'sha256-${hash(match[1], 'base64')}'`);
+  return [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/gi)].map(match => `'sha256-${hash(match[1], 'base64')}'`);
 }
 
 function securityHeaders(scriptHashes) {
