@@ -55,6 +55,18 @@ test('numbers versions after legacy snapshots without a counter', () => {
   assert.equal(Versions.saveVersion(state, { id: 'new' }).number, 5);
 });
 
+test('preserves legacy version numbers when deleting the highest version', () => {
+  const state = {
+    ...workflow(),
+    versions: [
+      { id: 'newest', number: 4, at: '', steps: [] },
+      { id: 'older', number: 3, at: '', steps: [] },
+    ],
+  };
+  Versions.deleteVersion(state, 'newest');
+  assert.equal(Versions.saveVersion(state, { id: 'next' }).number, 5);
+});
+
 test('limits the number of saved versions', () => {
   const state = workflow();
   for (let i = 0; i < Versions.MAX_VERSIONS + 5; i++) Versions.saveVersion(state, { id: `v${i}` });

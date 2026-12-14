@@ -86,6 +86,7 @@
 
   function deleteVersion(state, versionId) {
     const before = list(state.versions).length;
+    state.lastVersionNumber = Math.max(Number(state.lastVersionNumber) || 0, ...list(state.versions).map(version => Number(version.number) || 0));
     state.versions = list(state.versions).filter(version => version.id !== versionId);
     if (state.baseVersionId === versionId) state.baseVersionId = null;
     return state.versions.length !== before;
