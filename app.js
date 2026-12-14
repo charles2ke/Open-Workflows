@@ -18,6 +18,7 @@ const types = {
 };
 const copy = value => JSON.parse(JSON.stringify(value));
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const Versions = window.WorkflowVersions;
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 let state;
 try {
@@ -212,29 +213,65 @@ document.addEventListener('click', event => {
   if (add) { $('#modal').close(); addStep(add.dataset.add); }
   const restore = event.target.closest('[data-restore]');
   if (restore) {
-    const version = state.versions.find(item => item.id === restore.dataset.restore);
+    const version = Versions.findVersion(state.versions, restore.dataset.restore);
     if (version) {
-      state.steps = copy(version.steps);
+      const backup = Versions.restoreVersion(state, version.id, { id: id() });
       selectedId = state.steps[0]?.id;
       evaluation = null;
       const saved = save();
       $('#modal').close();
       currentView = 'editor';
       render(selectedId ? `step-${selectedId}` : 'add-step');
-      toast(saved ? 'Version restored' : 'Changes not saved. Check browser storage.');
+      toast(!saved ? 'Changes not saved. Check browser storage.' : backup ? `Version ${version.number} restored. Unsaved changes were kept as Version ${backup.number}.` : `Version ${version.number} restored`);
+    }
+  }
+  const remove = event.target.closest('[data-delete-version]');
+  if (remove) {
+    const version = Versions.findVersion(state.versions, remove.dataset.deleteVersion);
+    if (version && confirm(`Delete Version ${version.number}? This cannot be undone.`)) {
+      Versions.deleteVersion(state, version.id);
+      const saved = save();
+      renderVersions();
+      toast(saved ? `Version ${version.number} deleted` : 'Changes not saved. Check browser storage.');
     }
   }
 });
 $('#run-button').onclick = runWorkflow;
 $('#close-modal').onclick = () => $('#modal').close();
-$('#versions-button').onclick = () => {
-  openModal('Version history', `<p>Save a snapshot of your current workflow, or restore a previous version. Snapshots are stored in this browser.</p><div style="margin-top:15px"><button class="button primary" id="save-version">Save current version</button></div><div class="list">${state.versions.length ? state.versions.map(version => `<div class="list-row"><div><strong>Version ${version.number}</strong><p>${escapeHTML(date(version.at))} · ${version.steps.length} steps</p></div><button class="button secondary" data-restore="${escapeHTML(version.id)}">Restore</button></div>`).join('') : '<div class="empty">No saved versions yet.</div>'}</div>`);
-  $('#save-version').onclick = () => {
-    state.versions.unshift({ id: id(), number: (state.versions[0]?.number || 0) + 1, at: new Date().toISOString(), steps: copy(state.steps) });
-    state.versions = state.versions.slice(0, 30);
+function changeDetails(diff) {
+  if (!Versions.hasChanges(diff)) return '<p>Identical to the current workflow.</p>';
+  const names = items => items.map(escapeHTML).join(', ');
+  return `<ul class="version-changes">${[
+    diff.renamed ? `<li>Workflow renamed to “${escapeHTML(state.name)}”</li>` : '',
+    diff.added.length ? `<li>Added: ${names(diff.added)}</li>` : '',
+    diff.removed.length ? `<li>Removed: ${names(diff.removed)}</li>` : '',
+    diff.edited.length ? `<li>Edited: ${names(diff.edited)}</li>` : '',
+    diff.reordered ? '<li>Steps reordered</li>' : '',
+  ].join('')}</ul>`;
+}
+function renderVersions() {
+  const base = Versions.baseVersion(state);
+  const pending = base ? Versions.diffWorkflows(base, state) : null;
+  const unsaved = !base || Versions.hasChanges(pending);
+  const status = !base ? 'No versions saved yet. Save one to start tracking changes.' : unsaved ? `Unsaved changes since Version ${base.number}: ${Versions.summarizeChanges(pending)}.` : `Current workflow matches Version ${base.number}.`;
+  const rows = state.versions.map((version, index) => {
+    const previous = state.versions[index + 1];
+    const changes = previous ? `Changes: ${Versions.summarizeChanges(Versions.diffWorkflows(previous, version))}` : 'Oldest saved version';
+    const current = !unsaved && version.id === base.id;
+    return `<div class="list-row version-row"><div><strong>Version ${escapeHTML(version.number)}</strong>${current ? ' <span class="badge">Current</span>' : ''}${version.note ? `<p class="version-note">${escapeHTML(version.note)}</p>` : ''}<p>${escapeHTML(date(version.at))} · ${version.steps.length} steps · ${escapeHTML(changes)}</p><details><summary>Compare with current workflow</summary>${changeDetails(Versions.diffWorkflows(version, state))}</details></div><div class="version-actions"><button class="button secondary" data-restore="${escapeHTML(version.id)}">Restore</button><button class="button secondary" data-delete-version="${escapeHTML(version.id)}" aria-label="Delete Version ${escapeHTML(version.number)}">Delete</button></div></div>`;
+  }).join('');
+  $('#modal-content').innerHTML = `<p>Save a snapshot of your workflow with a note about what changed, compare versions with your current workflow, or restore a previous version. Restoring keeps any unsaved changes as a new version. Versions are stored in this browser.</p><p class="version-status ${unsaved ? 'unsaved' : ''}" id="version-status">${escapeHTML(status)}</p><form class="version-form" id="version-form"><input id="version-note" maxlength="${Versions.MAX_NOTE_LENGTH}" aria-label="Version note" placeholder="Describe what changed (optional)"><button class="button primary" type="submit">Save current version</button></form><div class="list">${rows || '<div class="empty">No saved versions yet.</div>'}</div>`;
+  $('#version-form').onsubmit = event => {
+    event.preventDefault();
+    if (base && !unsaved) { toast(`No changes since Version ${base.number}`); return; }
+    const version = Versions.saveVersion(state, { id: id(), note: $('#version-note').value });
     $('#modal').close();
-    saveWithFeedback('Version saved');
+    saveWithFeedback(`Version ${version.number} saved`);
   };
+}
+$('#versions-button').onclick = () => {
+  openModal('Version history', '');
+  renderVersions();
 };
 $('#prompt-form').onsubmit = event => {
   event.preventDefault();
