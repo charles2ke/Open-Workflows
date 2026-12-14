@@ -16,8 +16,8 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 
 ## Server
 
-`server.js` has no dependencies. It serves only `index.html`, `styles.css` and
-`app.js`; every other path returns 404.
+`server.js` has no dependencies. It serves only `index.html`, `styles.css`,
+`app.js` and `versions.js`; every other path returns 404.
 
 - **From memory:** it reads the files once at startup and keeps identity, gzip
   and Brotli versions in memory. Clients that send `Accept-Encoding` get the
@@ -63,8 +63,8 @@ To measure how quickly and reliably the local server returns the page files, run
 npm run bench
 ```
 
-The script starts `server.js` on a free port and requests `/`, `/styles.css`
-and `/app.js` 500 times each, with 10 requests in flight at a time. For each
+The script starts `server.js` on a free port and requests `/`, `/styles.css`,
+`/app.js` and `/versions.js` 500 times each, with 10 requests in flight at a time. For each
 path it prints the number of successful responses, latency percentiles
 (p50/p95/p99/max) and requests per second. A request succeeds only if it returns
 status 200 with a non-empty body. If any request fails, the script exits with a
@@ -76,7 +76,7 @@ takes to render the page.
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
-`index.html`, `styles.css` and `app.js` to
+`index.html`, `styles.css`, `app.js` and `versions.js` to
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
@@ -95,9 +95,29 @@ bar to switch themes. Your choice is saved in this browser.
 
 Select a canvas step to edit, reorder, or delete it. Add a step using the canvas
 button or a simple natural-language instruction such as “add a condition” or
-“add a notification”. Save snapshots in Version history and restore them later.
-Run a workflow to preview its output, inspect run history and monitoring metrics,
-or use Evaluations to check its basic structure.
+“add a notification”. Run a workflow to preview its output, inspect run history
+and monitoring metrics, or use Evaluations to check its basic structure.
+
+### Version history
+
+Use **Version history** to manage changes to a workflow:
+
+- **Save a version** with an optional note (up to 140 characters) describing
+  what changed. Versions are numbered in order, and numbers are never reused,
+  even after a version is deleted. Saving is skipped when nothing has changed
+  since the current version.
+- **See what changed.** The dialog shows whether the workflow has unsaved
+  changes since the version it was last saved as or restored from, and each
+  version lists how it differs from the version before it: steps added,
+  removed, edited or reordered. Open **Compare with current workflow** to see
+  which steps differ from the workflow you are editing.
+- **Restore a version** to replace the workflow with it. If the workflow has
+  unsaved changes, they are first saved as a new version with the note
+  “Automatic backup before restoring version N”, so restoring never loses work.
+- **Delete** versions you no longer need.
+
+The 30 most recent versions are kept. The version-management logic lives in
+`versions.js` and is covered by `test/versions.test.js`.
 
 | Run history | Evaluations | Monitoring |
 | --- | --- | --- |
