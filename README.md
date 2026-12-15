@@ -30,6 +30,12 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
   include `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
   `Cross-Origin-Opener-Policy`. If the page starts loading something from
   another origin, update the policy in `server.js`.
+- **Embedding:** other pages cannot show the studio in a frame, except for the
+  embedded designer at `/?embed` (see [Embed the designer](#embed-the-designer)).
+  By default any site can embed it. Set `EMBED_FRAME_ANCESTORS` to a
+  space-separated list of CSP sources, such as `https://example.com`, to allow
+  only those sites, or to `'none'` to turn embedding off. If the value contains
+  `;` or `,`, it is ignored and embedding is turned off.
 - **Health checks:** `GET /healthz` returns 200 while the process is running.
   `GET /readyz` returns 200 when the server can take traffic, and 503 once it
   is shutting down.
@@ -133,6 +139,32 @@ they are not saved. Pausing is handled by `runSteps` in `runner.js` (the
 `limit` option) and `nextPause`, both covered by `test/runner.test.js`.
 
 ![Debugger paused at a breakpoint on the condition step](docs/screenshots/debugger.png)
+
+### Embed the designer
+
+To show the workflow designer inside another web page, select the **</>**
+button in the top bar and choose **Copy code**, then paste the code into the
+page. The code is an `<iframe>` that loads the studio with `?embed` added to its
+address, for example:
+
+```html
+<iframe src="https://charles2ke.github.io/Open-Workflows/?embed" title="Open Workflows designer" width="100%" height="720" style="border:0;max-width:100%"></iframe>
+```
+
+The embedded designer hides the sidebar and top bar and keeps the workflow
+title, **Version history**, **Run workflow** and the Editor, Run history,
+Evaluations, Live test and Monitoring tabs. Add `&theme=light` or `&theme=dark`
+to the address to choose a theme; otherwise it follows the visitor's system
+setting. The layout adapts to the width of the frame, so the same code works on
+desktop, tablet and phone screens: below 760 pixels the step details move under
+the canvas and the tabs scroll sideways.
+
+Workflows edited in an embedded designer are saved in the visitor's browser,
+like the full studio. Most current browsers keep this storage separate for each
+site that embeds the designer. If a browser blocks storage in embedded frames,
+the designer still works but changes are lost when the page is closed.
+
+![Workflow designer embedded in another page](docs/screenshots/embedded.png)
 
 ### Version history
 
