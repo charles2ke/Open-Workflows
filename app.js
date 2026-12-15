@@ -19,6 +19,7 @@ const types = {
 const copy = value => JSON.parse(JSON.stringify(value));
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const Versions = window.WorkflowVersions;
+const Runner = window.WorkflowRunner;
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 let state;
 try {
@@ -31,6 +32,7 @@ let selectedId = state.steps[1]?.id || state.steps[0]?.id;
 let currentView = 'editor';
 let zoom = 100;
 let evaluation = null;
+let testInput = null;
 const $ = selector => document.querySelector(selector);
 const save = () => {
   try {
@@ -75,6 +77,7 @@ function render(focusId) {
   if (currentView === 'activity') renderActivity();
   if (currentView === 'evaluation') renderEvaluation();
   if (currentView === 'monitor') renderMonitor();
+  if (currentView === 'test') renderTest();
 }
 function renderEditor(focusId) {
   const flow = $('#flow');
@@ -180,26 +183,30 @@ function renderMonitor() {
   $('#monitor-view').innerHTML = `<div class="panel"><h2>Monitoring dashboard</h2><p>A snapshot of workflow previews in this browser.</p><div class="metrics"><div class="metric"><small>Total runs</small><strong>${state.runs.length}</strong></div><div class="metric"><small>Completed runs</small><strong>${completed}</strong></div><div class="metric"><small>Completion rate</small><strong>${rate}</strong></div></div><h3>Recent activity</h3><div class="list">${state.runs.length ? state.runs.slice(0, 5).map(run => `<div class="list-row"><div><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at))}</p></div><span class="badge">${escapeHTML(run.status)}</span></div>`).join('') : '<div class="empty">Your activity will appear here after your first run.</div>'}</div></div>`;
 }
 function runWorkflow() {
-  if (state.steps[0]?.type !== 'trigger') { toast('Add a trigger as the first step before running.'); return; }
-  let output = '';
-  let feedback = '';
-  let status = 'Completed';
-  let processed = 0;
-  for (const step of state.steps) {
-    processed++;
-    if (step.type === 'trigger') { feedback = step.config.trim(); output = feedback; }
-    if (step.type === 'agent' && output) {
-      const sentiment = /\b(love|great|good|easy|excellent|happy)\b/i.test(output) ? 'positive' : /\b(bad|slow|poor|hate|broken|difficult)\b/i.test(output) ? 'negative' : 'neutral';
-      output = `Summary: ${output.slice(0, 180)}${output.length > 180 ? '…' : ''} (sentiment: ${sentiment})`;
-    }
-    if (step.type === 'condition' && !feedback) { status = 'Stopped'; output = 'Condition not met: feedback is empty.'; break; }
-    if (step.type === 'action') output = `${step.config || 'Output'}: ${output || '(empty)'}`;
-  }
-  state.runs.unshift({ id: id(), name: state.name, at: new Date().toISOString(), status, steps: processed, output });
+  const result = Runner.runSteps(state.steps);
+  if (result.error) { toast(result.error); return; }
+  state.runs.unshift({ id: id(), name: state.name, at: new Date().toISOString(), status: result.status, steps: result.steps, output: result.output });
   state.runs = state.runs.slice(0, 100);
   const saved = save();
   currentView = 'activity'; render();
   toast(saved ? 'Local preview finished' : 'Preview finished, but changes were not saved.');
+}
+const sampleInput = () => (state.steps[0]?.type === 'trigger' ? state.steps[0].config : '');
+function renderTestResult() {
+  const result = Runner.runSteps(state.steps, testInput ?? sampleInput());
+  const statusClass = result.status === 'Completed' ? '' : 'warning';
+  $('#test-result').innerHTML = result.error ? `<p class="empty">${escapeHTML(result.error)}</p>` : `<div class="test-summary"><span class="badge ${statusClass}">${escapeHTML(result.status)}</span> ${result.steps} of ${result.trace.length} steps processed</div><ol class="test-trace">${result.trace.map(item => `<li class="test-step ${item.status.toLowerCase()}"><span class="node-icon ${escapeHTML(item.type)}">${types[item.type]?.icon ?? ''}</span><div><strong>${escapeHTML(item.name)}</strong> <small>${escapeHTML(item.status)}</small><p>${escapeHTML(item.output || '—')}</p></div></li>`).join('')}</ol><div class="test-output"><small>FINAL OUTPUT</small><p>${escapeHTML(result.output || '(empty)')}</p></div>`;
+}
+function renderTest() {
+  const usesSample = testInput === null;
+  $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div id="test-result" aria-live="polite"></div></div>`;
+  $('#test-input').addEventListener('input', event => {
+    testInput = event.target.value;
+    $('#test-reset').disabled = false;
+    renderTestResult();
+  });
+  $('#test-reset').onclick = () => { testInput = null; renderTest(); $('#test-input').focus(); };
+  renderTestResult();
 }
 document.addEventListener('click', event => {
   const view = event.target.closest('[data-view]');
@@ -288,7 +295,7 @@ $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
 $('#reset-button').onclick = () => {
   if (confirm('Reset the demo? This removes your local workflow, versions, and run history.')) {
-    state = copy(defaults); selectedId = 'summarize'; evaluation = null;
+    state = copy(defaults); selectedId = 'summarize'; evaluation = null; testInput = null;
     const saved = save();
     render('step-summarize');
     toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');

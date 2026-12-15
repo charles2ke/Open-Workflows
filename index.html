@@ -20,6 +20,7 @@
         <button class="nav-item active" data-view="editor"><span>▧</span> Workflows</button>
         <button class="nav-item" data-view="activity"><span>◷</span> Run history</button>
         <button class="nav-item" data-view="evaluation"><span>◫</span> Evaluations</button>
+        <button class="nav-item" data-view="test"><span>◎</span> Live test</button>
       </nav>
       <div class="nav-label observe-label">OBSERVE</div>
       <nav class="navigation" aria-label="Observability">
@@ -39,6 +40,7 @@
           <button class="tab active" data-view="editor" role="tab">Editor</button>
           <button class="tab" data-view="activity" role="tab">Run history <span id="run-count">0</span></button>
           <button class="tab" data-view="evaluation" role="tab">Evaluations</button>
+          <button class="tab" data-view="test" role="tab">Live test</button>
           <button class="tab" data-view="monitor" role="tab">Monitoring</button>
         </div>
 
@@ -53,12 +55,14 @@
         <section id="activity-view" class="view hidden"></section>
         <section id="evaluation-view" class="view hidden"></section>
         <section id="monitor-view" class="view hidden"></section>
+        <section id="test-view" class="view hidden"></section>
       </div>
     </main>
   </div>
   <dialog id="modal"><div class="modal-header"><h2 id="modal-title"></h2><button class="icon-button" id="close-modal" aria-label="Close">×</button></div><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="versions.js"></script>
+  <script src="runner.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

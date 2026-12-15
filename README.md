@@ -17,7 +17,7 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 ## Server
 
 `server.js` has no dependencies. It serves only `index.html`, `styles.css`,
-`app.js` and `versions.js`; every other path returns 404.
+`app.js`, `versions.js` and `runner.js`; every other path returns 404.
 
 - **From memory:** it reads the files once at startup and keeps identity, gzip
   and Brotli versions in memory. Clients that send `Accept-Encoding` get the
@@ -64,7 +64,7 @@ npm run bench
 ```
 
 The script starts `server.js` on a free port and requests `/`, `/styles.css`,
-`/app.js` and `/versions.js` 500 times each, with 10 requests in flight at a time. For each
+`/app.js`, `/versions.js` and `/runner.js` 500 times each, with 10 requests in flight at a time. For each
 path it prints the number of successful responses, latency percentiles
 (p50/p95/p99/max) and requests per second. A request succeeds only if it returns
 status 200 with a non-empty body. If any request fails, the script exits with a
@@ -76,7 +76,7 @@ takes to render the page.
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
-`index.html`, `styles.css`, `app.js` and `versions.js` to
+`index.html`, `styles.css`, `app.js`, `versions.js` and `runner.js` to
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
@@ -97,6 +97,19 @@ Select a canvas step to edit, reorder, or delete it. Add a step using the canvas
 button or a simple natural-language instruction such as “add a condition” or
 “add a notification”. Run a workflow to preview its output, inspect run history
 and monitoring metrics, or use Evaluations to check its basic structure.
+
+### Live test
+
+Open **Live test** to try the workflow with different input without changing it.
+The test input starts with the trigger's sample feedback. As you type, the
+workflow runs again and shows what each step produced, whether a condition
+passed or stopped the run, which steps were skipped, and the final output.
+**Use sample feedback** puts the trigger's sample back. Live tests use the same
+local preview logic as **Run workflow** but are not added to run history or
+monitoring, and the test input is not saved. The run logic lives in `runner.js`
+and is covered by `test/runner.test.js`.
+
+![Live test showing each step's output for the sample feedback](docs/screenshots/live-test.png)
 
 ### Version history
 

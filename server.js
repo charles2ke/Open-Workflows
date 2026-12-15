@@ -11,6 +11,7 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/versions.js': ['versions.js', 'text/javascript; charset=utf-8'],
+  '/runner.js': ['runner.js', 'text/javascript; charset=utf-8'],
 };
 
 const numberFromEnv = (name, fallback) => {
