@@ -178,7 +178,6 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .test-step strong{font-size:13px}
 .test-step small{font-size:10.5px;font-weight:700;color:var(--success);margin-left:6px;text-transform:uppercase;letter-spacing:.04em}
 .test-step.stopped small{color:var(--warning)}
-.test-step.skipped{opacity:.5}
 .test-step.skipped small{color:var(--muted)}
 .test-step p{font-size:12px;color:var(--muted);margin-top:5px;word-break:break-word}
 .test-output{margin-top:14px;padding:16px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--border)}
