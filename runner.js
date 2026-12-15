@@ -17,16 +17,29 @@
 
   // Runs the steps in order and records what each one produced. When `input`
   // is a string it replaces the first trigger's sample feedback, so a workflow
-  // can be tested with other input without editing it.
-  function runSteps(steps, input) {
+  // can be tested with other input without editing it. `options.limit` runs
+  // only that many steps and pauses before the next one, which is how the
+  // debugger steps through a workflow; paused results list the remaining steps
+  // as Pending and set `paused` to the index of the next step.
+  function runSteps(steps, input, options = {}) {
     steps = list(steps);
-    if (steps[0]?.type !== 'trigger') return { status: 'Not started', error: NO_TRIGGER, output: '', steps: 0, trace: [] };
+    if (steps[0]?.type !== 'trigger') return { status: 'Not started', error: NO_TRIGGER, output: '', steps: 0, trace: [], variables: { feedback: '', output: '' } };
+    const limit = Number.isInteger(options.limit) && options.limit >= 0 ? options.limit : Infinity;
     let output = '';
     let feedback = '';
     let status = 'Completed';
+    let paused = null;
     const trace = [];
     for (const [index, step] of steps.entries()) {
-      if (status === 'Stopped') { trace.push({ id: step.id, name: step.name, type: step.type, status: 'Skipped', output: '' }); continue; }
+      const base = { id: step.id, name: step.name, type: step.type, input: output };
+      if (status === 'Stopped') { trace.push({ ...base, input: '', status: 'Skipped', output: '', variables: null }); continue; }
+      if (index >= limit) {
+        // Only the step the run is paused at knows its input yet.
+        const next = paused === null;
+        if (next) { paused = index; status = 'Paused'; }
+        trace.push({ ...base, input: next ? output : '', status: 'Pending', output: '', variables: null });
+        continue;
+      }
       let stepStatus = 'Done';
       if (step.type === 'trigger') { feedback = (index === 0 && typeof input === 'string' ? input : text(step.config)).trim(); output = feedback; }
       if (step.type === 'agent' && output) output = `Summary: ${output.slice(0, 180)}${output.length > 180 ? '…' : ''} (sentiment: ${sentimentOf(output)})`;
@@ -35,10 +48,21 @@
         else { status = 'Stopped'; stepStatus = 'Stopped'; output = 'Condition not met: feedback is empty.'; }
       }
       if (step.type === 'action') output = `${text(step.config) || 'Output'}: ${output || '(empty)'}`;
-      trace.push({ id: step.id, name: step.name, type: step.type, status: stepStatus, output });
+      trace.push({ ...base, status: stepStatus, output, variables: { feedback, output } });
     }
-    return { status, output, steps: trace.filter(item => item.status !== 'Skipped').length, trace };
+    const processed = trace.filter(item => item.status !== 'Skipped' && item.status !== 'Pending').length;
+    return { status, output, steps: processed, trace, paused, variables: { feedback, output } };
   }
 
-  return { NO_TRIGGER, sentimentOf, runSteps };
+  // Returns the limit to pass to runSteps so that a run continuing after step
+  // `from` pauses before the next step with a breakpoint, or runs to the end.
+  // Use `from` = -1 to include a breakpoint on the first step.
+  function nextPause(steps, from, breakpoints) {
+    steps = list(steps);
+    const marked = new Set(breakpoints || []);
+    const index = steps.findIndex((step, i) => i > from && marked.has(step.id));
+    return index === -1 ? steps.length : index;
+  }
+
+  return { NO_TRIGGER, sentimentOf, runSteps, nextPause };
 });

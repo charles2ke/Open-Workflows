@@ -111,6 +111,29 @@ and is covered by `test/runner.test.js`.
 
 ![Live test showing each step's output for the sample feedback](docs/screenshots/live-test.png)
 
+### Live debugging
+
+The **Debugger** in **Live test** runs the workflow one step at a time so you
+can see where a result comes from:
+
+- **Breakpoints:** click the circle next to a step to pause before it runs.
+  Click it again to remove the breakpoint.
+- **Start debugging** pauses at the first breakpoint, or before the first step
+  if no breakpoints are set. **Step** runs the next step, **Continue** runs to
+  the next breakpoint or the end, **Restart** starts again and **Stop
+  debugging** returns to the normal live test.
+- While debugging, each step shows the input it received and the output it
+  produced. The step the run is paused at is highlighted, later steps are
+  **Pending**, and **Variables** shows the current `feedback` and `output`.
+- Debugging is live: if you change the test input while paused, the run is
+  repeated up to the same step with the new input.
+
+Breakpoints and the debugger position are kept only while the page is open;
+they are not saved. Pausing is handled by `runSteps` in `runner.js` (the
+`limit` option) and `nextPause`, both covered by `test/runner.test.js`.
+
+![Debugger paused at a breakpoint on the condition step](docs/screenshots/debugger.png)
+
 ### Version history
 
 Use **Version history** to manage changes to a workflow:

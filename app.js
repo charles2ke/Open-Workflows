@@ -33,6 +33,9 @@ let currentView = 'editor';
 let zoom = 100;
 let evaluation = null;
 let testInput = null;
+let breakpoints = new Set();
+let debugLimit = null;
+let debugResult = null;
 const $ = selector => document.querySelector(selector);
 const save = () => {
   try {
@@ -193,19 +196,56 @@ function runWorkflow() {
 }
 const sampleInput = () => (state.steps[0]?.type === 'trigger' ? state.steps[0].config : '');
 function renderTestResult() {
-  const result = Runner.runSteps(state.steps, testInput ?? sampleInput());
+  const debugging = debugLimit !== null;
+  const result = Runner.runSteps(state.steps, testInput ?? sampleInput(), debugging ? { limit: debugLimit } : {});
+  debugResult = result;
+  const paused = result.status === 'Paused';
+  const focusedBreakpoint = document.activeElement?.dataset?.breakpoint;
   const statusClass = result.status === 'Completed' ? '' : 'warning';
-  $('#test-result').innerHTML = result.error ? `<p class="empty">${escapeHTML(result.error)}</p>` : `<div class="test-summary"><span class="badge ${statusClass}">${escapeHTML(result.status)}</span> ${result.steps} of ${result.trace.length} steps processed</div><ol class="test-trace">${result.trace.map(item => `<li class="test-step ${item.status.toLowerCase()}"><span class="node-icon ${escapeHTML(item.type)}">${types[item.type]?.icon ?? ''}</span><div><strong>${escapeHTML(item.name)}</strong> <small>${escapeHTML(item.status)}</small><p>${escapeHTML(item.output || '—')}</p></div></li>`).join('')}</ol><div class="test-output"><small>FINAL OUTPUT</small><p>${escapeHTML(result.output || '(empty)')}</p></div>`;
+  const pausedStep = paused ? result.trace[result.paused] : null;
+  const summary = paused ? `Next: step ${result.paused + 1}, ${escapeHTML(pausedStep.name)} · ${result.steps} of ${result.trace.length} steps processed` : `${result.steps} of ${result.trace.length} steps processed${debugging ? ' · Debug run finished' : ''}`;
+  const io = item => (debugging && (item.status !== 'Pending' || result.trace.indexOf(item) === result.paused) && item.status !== 'Skipped' ? `<p class="debug-input"><span>Input</span> ${escapeHTML(item.input || '—')}</p>` : '');
+  const label = (item, index) => (paused && index === result.paused ? 'Paused here' : item.status);
+  const variables = debugging ? `<div class="debug-variables"><small>VARIABLES</small><dl>${Object.entries(result.variables).map(([name, value]) => `<dt>${escapeHTML(name)}</dt><dd>${escapeHTML(value || '(empty)')}</dd>`).join('')}</dl></div>` : '';
+  $('#test-result').innerHTML = result.error ? `<p class="empty">${escapeHTML(result.error)}</p>` : `<div class="test-summary"><span class="badge ${statusClass}">${escapeHTML(result.status)}</span> ${summary}</div><ol class="test-trace">${result.trace.map((item, index) => `<li class="test-step ${item.status.toLowerCase()}${paused && index === result.paused ? ' current' : ''}"><button class="breakpoint ${breakpoints.has(item.id) ? 'on' : ''}" data-breakpoint="${escapeHTML(item.id)}" aria-pressed="${breakpoints.has(item.id)}" aria-label="Breakpoint on ${escapeHTML(item.name)}" title="Toggle breakpoint"></button><span class="node-icon ${escapeHTML(item.type)}">${types[item.type]?.icon ?? ''}</span><div><strong>${escapeHTML(item.name)}</strong> <small>${escapeHTML(label(item, index))}</small>${io(item)}<p>${escapeHTML(item.output || '—')}</p></div></li>`).join('')}</ol>${variables}<div class="test-output"><small>${paused ? 'OUTPUT SO FAR' : 'FINAL OUTPUT'}</small><p>${escapeHTML(result.output || '(empty)')}</p></div>`;
+  if (focusedBreakpoint) [...document.querySelectorAll('[data-breakpoint]')].find(element => element.dataset.breakpoint === focusedBreakpoint)?.focus();
+  $('#debug-start').hidden = debugging;
+  ['#debug-step', '#debug-continue', '#debug-restart', '#debug-stop'].forEach(selector => { $(selector).hidden = !debugging; });
+  $('#debug-start').disabled = Boolean(result.error);
+  $('#debug-step').disabled = $('#debug-continue').disabled = !paused;
+}
+function startDebugging() {
+  const first = Runner.nextPause(state.steps, -1, breakpoints);
+  debugLimit = first < state.steps.length ? first : 0;
+  renderTestResult();
 }
 function renderTest() {
   const usesSample = testInput === null;
-  $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div id="test-result" aria-live="polite"></div></div>`;
+  $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div class="debug-toolbar" role="toolbar" aria-label="Debugger"><strong>Debugger</strong><button class="button primary" id="debug-start">▷ Start debugging</button><button class="button secondary" id="debug-step">↓ Step</button><button class="button secondary" id="debug-continue">▷ Continue</button><button class="button secondary" id="debug-restart">↻ Restart</button><button class="button secondary" id="debug-stop">■ Stop debugging</button><span class="debug-hint">Click the circle next to a step to set a breakpoint. Debugging pauses at the first breakpoint, or before the first step if none are set.</span></div><div id="test-result" aria-live="polite"></div></div>`;
   $('#test-input').addEventListener('input', event => {
     testInput = event.target.value;
     $('#test-reset').disabled = false;
     renderTestResult();
   });
   $('#test-reset').onclick = () => { testInput = null; renderTest(); $('#test-input').focus(); };
+  $('#debug-start').onclick = () => { startDebugging(); (debugResult.status === 'Paused' ? $('#debug-step') : $('#debug-restart')).focus(); };
+  $('#debug-restart').onclick = startDebugging;
+  const advance = limitFor => () => {
+    if (!Number.isInteger(debugResult?.paused)) return;
+    debugLimit = limitFor(debugResult.paused);
+    renderTestResult();
+    if (document.activeElement?.disabled || document.activeElement === document.body) $('#debug-restart').focus();
+  };
+  $('#debug-step').onclick = advance(paused => paused + 1);
+  $('#debug-continue').onclick = advance(paused => Runner.nextPause(state.steps, paused, breakpoints));
+  $('#debug-stop').onclick = () => { debugLimit = null; renderTestResult(); $('#debug-start').focus(); };
+  $('#test-result').onclick = event => {
+    const toggle = event.target.closest('[data-breakpoint]');
+    if (!toggle) return;
+    const stepId = toggle.dataset.breakpoint;
+    if (!breakpoints.delete(stepId)) breakpoints.add(stepId);
+    renderTestResult();
+  };
   renderTestResult();
 }
 document.addEventListener('click', event => {
@@ -295,7 +335,7 @@ $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
 $('#reset-button').onclick = () => {
   if (confirm('Reset the demo? This removes your local workflow, versions, and run history.')) {
-    state = copy(defaults); selectedId = 'summarize'; evaluation = null; testInput = null;
+    state = copy(defaults); selectedId = 'summarize'; evaluation = null; testInput = null; breakpoints = new Set(); debugLimit = null;
     const saved = save();
     render('step-summarize');
     toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');

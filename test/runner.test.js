@@ -46,3 +46,57 @@ test('requires a trigger as the first step', () => {
     assert.deepEqual(result.trace, []);
   }
 });
+
+test('records the input and variables of each step', () => {
+  const result = Runner.runSteps(steps(), 'It is great');
+  assert.equal(result.paused, null);
+  assert.deepEqual(result.trace.map(item => item.input), ['', 'It is great', 'Summary: It is great (sentiment: positive)', 'Summary: It is great (sentiment: positive)']);
+  assert.deepEqual(result.trace[1].variables, { feedback: 'It is great', output: 'Summary: It is great (sentiment: positive)' });
+  assert.deepEqual(result.variables, { feedback: 'It is great', output: 'Team: Summary: It is great (sentiment: positive)' });
+});
+
+test('pauses before a step when a limit is given', () => {
+  const result = Runner.runSteps(steps(), 'It works', { limit: 2 });
+  assert.equal(result.status, 'Paused');
+  assert.equal(result.paused, 2);
+  assert.equal(result.steps, 2);
+  assert.deepEqual(result.trace.map(item => item.status), ['Done', 'Done', 'Pending', 'Pending']);
+  assert.equal(result.trace[2].input, 'Summary: It works (sentiment: neutral)');
+  assert.equal(result.trace[3].input, '');
+  assert.equal(result.trace[2].variables, null);
+  assert.deepEqual(result.variables, { feedback: 'It works', output: 'Summary: It works (sentiment: neutral)' });
+
+  const start = Runner.runSteps(steps(), 'It works', { limit: 0 });
+  assert.equal(start.status, 'Paused');
+  assert.equal(start.paused, 0);
+  assert.equal(start.steps, 0);
+  assert.deepEqual(start.variables, { feedback: '', output: '' });
+});
+
+test('finishes normally when the limit covers every step', () => {
+  for (const limit of [4, 10, undefined, -1, 1.5]) {
+    const result = Runner.runSteps(steps(), 'It works', { limit });
+    assert.equal(result.status, 'Completed');
+    assert.equal(result.paused, null);
+    assert.equal(result.output, 'Team: Summary: It works (sentiment: neutral)');
+  }
+});
+
+test('a condition that stops before the limit skips later steps instead of pausing', () => {
+  const result = Runner.runSteps(steps(), '', { limit: 3 });
+  assert.equal(result.status, 'Stopped');
+  assert.equal(result.paused, null);
+  assert.deepEqual(result.trace.map(item => item.status), ['Done', 'Done', 'Stopped', 'Skipped']);
+  assert.equal(result.trace[3].input, '');
+});
+
+test('finds where to pause for the next breakpoint', () => {
+  const workflow = steps();
+  assert.equal(Runner.nextPause(workflow, -1, ['t', 'c']), 0);
+  assert.equal(Runner.nextPause(workflow, 0, ['t', 'c']), 2);
+  assert.equal(Runner.nextPause(workflow, 2, ['t', 'c']), 4);
+  assert.equal(Runner.nextPause(workflow, -1, new Set(['a'])), 3);
+  assert.equal(Runner.nextPause(workflow, -1, []), 4);
+  assert.equal(Runner.nextPause(workflow, -1, ['missing']), 4);
+  assert.equal(Runner.nextPause(undefined, -1, ['t']), 0);
+});
