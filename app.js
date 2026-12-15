@@ -228,7 +228,7 @@ function renderTest() {
     renderTestResult();
   });
   $('#test-reset').onclick = () => { testInput = null; renderTest(); $('#test-input').focus(); };
-  $('#debug-start').onclick = () => { startDebugging(); $('#debug-step').focus(); };
+  $('#debug-start').onclick = () => { startDebugging(); (debugResult.status === 'Paused' ? $('#debug-step') : $('#debug-restart')).focus(); };
   $('#debug-restart').onclick = startDebugging;
   const advance = limitFor => () => {
     if (!Number.isInteger(debugResult?.paused)) return;
