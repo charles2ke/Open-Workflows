@@ -344,10 +344,12 @@ $('#reset-button').onclick = () => {
 $('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or use the assistant to add a trigger, summary, condition, or notification. Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
 $('#embed-button').onclick = () => {
   const code = `<iframe src="${location.origin}${location.pathname}?embed" title="Open Workflows canvas" width="100%" height="640" style="border:0;max-width:100%"></iframe>`;
-  openModal('Embed the workflow canvas', `<p>Paste this code into any web page to show only the workflow canvas, where visitors can view the steps, add steps and zoom. It works in desktop, tablet and mobile browsers. Add <code>&amp;theme=light</code> or <code>&amp;theme=dark</code> to the address to choose a theme. Workflows changed in an embedded canvas are saved in the visitor's browser; most current browsers keep them separate for each site that embeds it.</p><textarea class="embed-code" id="embed-code" readonly aria-label="Embed code">${escapeHTML(code)}</textarea><div class="embed-actions"><button class="button primary" id="copy-embed">Copy code</button></div>`);
+  openModal('Embed the workflow canvas', `<p>Paste this code into any web page to show only the workflow canvas, where visitors can view the steps, add steps and zoom. It works in desktop, tablet and mobile browsers. Add <code>&amp;theme=light</code> or <code>&amp;theme=dark</code> to the address to choose a theme. Workflows changed in an embedded canvas are saved in the visitor's browser; most current browsers keep them separate for each site that embeds it.</p><textarea class="embed-code" id="embed-code" readonly aria-label="Embed code">${escapeHTML(code)}</textarea><div class="embed-actions"><button class="button primary" id="copy-embed">Copy code</button></div><p id="embed-status" role="status" aria-live="polite"></p>`);
+  const embedCode = $('#embed-code');
+  const status = $('#embed-status');
   $('#copy-embed').onclick = () => {
-    const fallback = () => { $('#embed-code').select(); toast('Select the code and copy it'); };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).then(() => toast('Embed code copied'), fallback);
+    const fallback = () => { embedCode.select(); status.textContent = 'Select the code and copy it'; };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).then(() => { status.textContent = 'Embed code copied'; }, fallback);
     else fallback();
   };
 };
