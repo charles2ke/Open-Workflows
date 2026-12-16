@@ -165,7 +165,9 @@ function createServer(options = {}) {
     inFlight++;
     response.once('close', () => {
       inFlight--;
-      statusCounts.set(response.statusCode, (statusCounts.get(response.statusCode) || 0) + 1);
+      if (response.writableFinished) {
+        statusCounts.set(response.statusCode, (statusCounts.get(response.statusCode) || 0) + 1);
+      }
     });
     try {
       let pathname;

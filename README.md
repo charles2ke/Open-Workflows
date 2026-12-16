@@ -104,6 +104,10 @@ that build argument locally too. On every push to `main` it also publishes the i
 kubectl apply -k deploy/kubernetes
 ```
 
+The GHCR package is private by default. Before deploying, either make
+`ghcr.io/charles2ke/open-workflows` public or configure image-pull credentials
+for the namespace so the cluster can pull it.
+
 To deploy a specific image, change `images` in
 `deploy/kubernetes/kustomization.yaml` (for example to a commit SHA tag). Add
 an Ingress or Gateway for your cluster to expose the Service outside it. Each
