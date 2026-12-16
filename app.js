@@ -53,6 +53,7 @@ const save = () => {
 // Typing saves after a short pause instead of on every keystroke, so large
 // workflows stay responsive. Pending changes are flushed when the page is hidden.
 const scheduleSave = () => {
+  if (saveTimer === null) updateSaveStatus(false);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 300);
 };
