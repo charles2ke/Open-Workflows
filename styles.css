@@ -141,7 +141,7 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .assistant-icon{width:40px;height:40px;border-radius:12px;background:var(--gradient);color:#fff;display:grid;place-items:center;font-size:19px;flex-shrink:0;box-shadow:0 8px 24px -8px #8b5cf6}
 .assistant-content{flex:1;min-width:0}
 .assistant-title{font-weight:700;font-size:14px}
-.assistant-title span{font-size:9.5px;letter-spacing:1px;background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:4px 8px;margin-left:8px;vertical-align:1px}
+.assistant-title span{font-size:9.5px;letter-spacing:1px;background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:4px 8px;margin-left:8px;vertical-align:1px;display:inline-block;white-space:nowrap}
 .assistant-content p{font-size:12px;color:var(--muted);margin:6px 0 12px}
 .assistant-content form{display:flex;gap:6px;border:1px solid var(--border-strong);border-radius:14px;padding:5px;background:var(--input-bg);transition:border-color .2s,box-shadow .2s}
 .assistant-content form:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
