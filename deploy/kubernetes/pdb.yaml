@@ -4,3 +4,6 @@ metadata:
   name: open-workflows
 spec:
   minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: open-workflows

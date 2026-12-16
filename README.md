@@ -84,15 +84,16 @@ every pull request. On every push to `main` it also publishes the image to
 
 [`deploy/kubernetes`](deploy/kubernetes) contains a Kustomize base:
 
-- a **Deployment** with 3 replicas spread across zones and nodes, rolling
+- a **Deployment** whose pods are spread across zones and nodes, rolling
   updates that never drop below the desired count, startup, readiness
   (`/readyz`) and liveness (`/healthz`) probes, CPU and memory requests, a
   memory limit and a restricted security context (non-root, read-only root file
   system, no capabilities). A 5-second `preStop` pause gives the load balancer
   time to stop sending traffic before the server starts shutting down;
 - a **Service** on port 80;
-- a **HorizontalPodAutoscaler** that scales from 3 to 20 replicas at 70% CPU
-  (requires the Kubernetes metrics server);
+- a **HorizontalPodAutoscaler** that sets the replica count, from 3 to 20 at
+  70% CPU (requires the Kubernetes metrics server). The Deployment does not set
+  `replicas`, so re-applying the manifests does not reset a scaled-up count;
 - a **PodDisruptionBudget** that keeps at least 2 pods running during node
   maintenance.
 

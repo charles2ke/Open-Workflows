@@ -3,7 +3,6 @@ kind: Deployment
 metadata:
   name: open-workflows
 spec:
-  replicas: 3
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
