@@ -28,7 +28,9 @@ jobs:
         run: |
           IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-          docker build -t "$IMAGE:$GITHUB_SHA" .
+          # Docker Hub often rate-limits shared runners (429 Too Many Requests),
+          # so pull the official image through Google's Docker Hub mirror.
+          docker build --build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine -t "$IMAGE:$GITHUB_SHA" .
       - name: Smoke test image
         run: |
           docker run -d --name open-workflows -p 3000:3000 --read-only --cap-drop ALL --security-opt no-new-privileges "$IMAGE:$GITHUB_SHA"

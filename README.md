@@ -77,7 +77,10 @@ unprivileged `node` user and checks `/readyz` with a Docker `HEALTHCHECK`. The
 server writes nothing to disk, so the container works with a read-only file
 system. The [Container](.github/workflows/container.yml) workflow builds the
 image and smoke-tests it (health check, page, metrics and a clean stop) for
-every pull request. On every push to `main` it also publishes the image to
+every pull request. Docker Hub often rate-limits shared CI runners, so the
+workflow builds from the same official image through Google's mirror
+(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine`); you can pass
+that build argument locally too. On every push to `main` it also publishes the image to
 `ghcr.io/charles2ke/open-workflows`, tagged with the commit SHA and `latest`.
 
 ### Kubernetes
