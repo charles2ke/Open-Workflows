@@ -31,7 +31,7 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
   `Cross-Origin-Opener-Policy`. If the page starts loading something from
   another origin, update the policy in `server.js`.
 - **Embedding:** other pages cannot show the studio in a frame, except for the
-  embedded designer at `/?embed` (see [Embed the designer](#embed-the-designer)).
+  embedded canvas at `/?embed` (see [Embed the canvas](#embed-the-canvas)).
   By default any site can embed it. Set `EMBED_FRAME_ANCESTORS` to a
   space-separated list of CSP sources, such as `https://example.com`, to allow
   only those sites, or to `'none'` to turn embedding off. If the value contains
@@ -140,31 +140,32 @@ they are not saved. Pausing is handled by `runSteps` in `runner.js` (the
 
 ![Debugger paused at a breakpoint on the condition step](docs/screenshots/debugger.png)
 
-### Embed the designer
+### Embed the canvas
 
-To show the workflow designer inside another web page, select the **</>**
-button in the top bar and choose **Copy code**, then paste the code into the
-page. The code is an `<iframe>` that loads the studio with `?embed` added to its
-address, for example:
+To show the workflow canvas inside another web page, select the **</>** button
+in the top bar and choose **Copy code**, then paste the code into the page. The
+code is an `<iframe>` that loads the studio with `?embed` added to its address,
+for example:
 
 ```html
-<iframe src="https://charles2ke.github.io/Open-Workflows/?embed" title="Open Workflows designer" width="100%" height="720" style="border:0;max-width:100%"></iframe>
+<iframe src="https://charles2ke.github.io/Open-Workflows/?embed" title="Open Workflows canvas" width="100%" height="640" style="border:0;max-width:100%"></iframe>
 ```
 
-The embedded designer hides the sidebar and top bar and keeps the workflow
-title, **Version history**, **Run workflow** and the Editor, Run history,
-Evaluations, Live test and Monitoring tabs. Add `&theme=light` or `&theme=dark`
-to the address to choose a theme; otherwise it follows the visitor's system
-setting. The layout adapts to the width of the frame, so the same code works on
-desktop, tablet and phone screens: below 760 pixels the step details move under
-the canvas and the tabs scroll sideways.
+The embedded page shows only the canvas, filling the frame: the steps, the
+**Add a step** button and the zoom controls. The sidebar, top bar, workflow
+title and buttons, tabs, step details panel and assistant are hidden, so
+visitors can select steps, add steps and zoom, but cannot edit a step's text,
+run the workflow or open version history from the embed. Add `&theme=light` or
+`&theme=dark` to the address to choose a theme; otherwise it follows the
+visitor's system setting. The canvas adapts to the width of the frame, so the
+same code works on desktop, tablet and phone screens.
 
-Workflows edited in an embedded designer are saved in the visitor's browser,
-like the full studio. Most current browsers keep this storage separate for each
-site that embeds the designer. If a browser blocks storage in embedded frames,
-the designer still works but changes are lost when the page is closed.
+Steps added in an embedded canvas are saved in the visitor's browser, like the
+full studio. Most current browsers keep this storage separate for each site
+that embeds the canvas. If a browser blocks storage in embedded frames, the
+canvas still works but changes are lost when the page is closed.
 
-![Workflow designer embedded in another page](docs/screenshots/embedded.png)
+![Workflow canvas embedded in another page](docs/screenshots/embedded.png)
 
 ### Version history
 
