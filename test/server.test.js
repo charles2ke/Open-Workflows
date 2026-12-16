@@ -186,6 +186,24 @@ test('reports health and readiness, and readiness fails while shutting down', ()
   await shutdown;
 }));
 
+test('exposes Prometheus metrics with request counts by status code', () => withServer(async port => {
+  await request(port, { path: '/' });
+  await request(port, { path: '/' });
+  await request(port, { path: '/missing' });
+  const response = await request(port, { path: '/metrics' });
+  assert.equal(response.status, 200);
+  assert.match(response.headers['content-type'], /^text\/plain; version=0\.0\.4/);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  const body = response.body.toString();
+  assert.match(body, /^# TYPE open_workflows_http_requests_total counter$/m);
+  assert.match(body, /^open_workflows_http_requests_total\{code="200"\} 2$/m);
+  assert.match(body, /^open_workflows_http_requests_total\{code="404"\} 1$/m);
+  assert.match(body, /^open_workflows_http_requests_in_flight 1$/m);
+  assert.match(body, /^open_workflows_ready 1$/m);
+  assert.match(body, /^open_workflows_uptime_seconds \d+(\.\d+)?$/m);
+  assert.match(body, /^open_workflows_resident_memory_bytes [1-9]\d*$/m);
+}));
+
 test('parses Accept-Encoding and If-None-Match headers', () => {
   assert.deepEqual([...acceptedEncodings('gzip;q=0.5, br;q=0, *')], [['gzip', 0.5], ['br', 0], ['*', 1]]);
   assert.deepEqual([...acceptedEncodings(undefined)], []);

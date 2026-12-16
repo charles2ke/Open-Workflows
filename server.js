@@ -121,6 +121,32 @@ function matchesETag(header, etag) {
 function createServer(options = {}) {
   const { assets, headers, embedHeaders } = loadAssets(options.root);
   let shuttingDown = false;
+  const startedAt = Date.now();
+  const statusCounts = new Map();
+  let inFlight = 0;
+
+  // Prometheus text format. Counters are per process; with WEB_CONCURRENCY > 1
+  // each scrape is answered by whichever worker receives it.
+  const metrics = () => {
+    const lines = [
+      '# HELP open_workflows_http_requests_total HTTP requests completed by this process, by status code.',
+      '# TYPE open_workflows_http_requests_total counter',
+      ...[...statusCounts].sort(([a], [b]) => a - b).map(([code, count]) => `open_workflows_http_requests_total{code="${code}"} ${count}`),
+      '# HELP open_workflows_http_requests_in_flight HTTP requests currently being handled by this process.',
+      '# TYPE open_workflows_http_requests_in_flight gauge',
+      `open_workflows_http_requests_in_flight ${inFlight}`,
+      '# HELP open_workflows_ready Whether this process is accepting traffic (1) or shutting down (0).',
+      '# TYPE open_workflows_ready gauge',
+      `open_workflows_ready ${shuttingDown ? 0 : 1}`,
+      '# HELP open_workflows_uptime_seconds Seconds since this process started serving.',
+      '# TYPE open_workflows_uptime_seconds gauge',
+      `open_workflows_uptime_seconds ${(Date.now() - startedAt) / 1000}`,
+      '# HELP open_workflows_resident_memory_bytes Resident memory of this process.',
+      '# TYPE open_workflows_resident_memory_bytes gauge',
+      `open_workflows_resident_memory_bytes ${process.memoryUsage.rss()}`,
+    ];
+    return `${lines.join('\n')}\n`;
+  };
 
   const send = (request, response, status, body, extraHeaders = {}) => {
     const payload = Buffer.from(body);
@@ -136,6 +162,11 @@ function createServer(options = {}) {
   };
 
   const server = http.createServer((request, response) => {
+    inFlight++;
+    response.once('close', () => {
+      inFlight--;
+      statusCounts.set(response.statusCode, (statusCounts.get(response.statusCode) || 0) + 1);
+    });
     try {
       let pathname;
       let embed;
@@ -160,6 +191,10 @@ function createServer(options = {}) {
       if (pathname === '/readyz') {
         const ready = !shuttingDown;
         send(request, response, ready ? 200 : 503, JSON.stringify({ status: ready ? 'ready' : 'shutting down' }), { 'Content-Type': 'application/json' });
+        return;
+      }
+      if (pathname === '/metrics') {
+        send(request, response, 200, metrics(), { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
         return;
       }
 

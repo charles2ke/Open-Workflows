@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/name: open-workflows
+    includeSelectors: true
+resources:
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+  - pdb.yaml
+images:
+  - name: open-workflows
+    newName: ghcr.io/charles2ke/open-workflows
+    newTag: latest
