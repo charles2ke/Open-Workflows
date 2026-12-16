@@ -39,6 +39,12 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 - **Health checks:** `GET /healthz` returns 200 while the process is running.
   `GET /readyz` returns 200 when the server can take traffic, and 503 once it
   is shutting down.
+- **Metrics:** `GET /metrics` returns Prometheus text-format metrics: requests
+  completed by status code, requests in flight, readiness, uptime and resident
+  memory. The values are for the process that answers the request, so with
+  `WEB_CONCURRENCY` above 1 each scrape shows only one worker. The endpoint has
+  no authentication; if the counts should not be public, block `/metrics` at
+  your load balancer or ingress.
 - **Graceful shutdown:** on `SIGTERM` or `SIGINT` it stops accepting
   connections, lets in-flight requests finish and then exits. Requests that are
   still running after `SHUTDOWN_TIMEOUT_MS` (default 10000) are closed.
@@ -50,6 +56,66 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
   worker crashes after it starts, it is replaced. Extra workers help only when
   one process is CPU-bound; for a few small static files, a CDN or GitHub Pages
   usually scales better than adding workers.
+
+## Production deployment
+
+The server keeps no state between requests: workflows, versions and runs are
+saved in each visitor's browser, not on the server. Any number of copies can
+run behind a load balancer without shared storage or sticky sessions, so you
+scale it by adding instances.
+
+### Container image
+
+```sh
+docker build -t open-workflows .
+docker run --rm -p 3000:3000 --read-only --cap-drop ALL open-workflows
+```
+
+The [`Dockerfile`](Dockerfile) copies only the page files, `server.js` and
+`package.json` into the official `node:24-alpine` image, runs as the
+unprivileged `node` user and checks `/readyz` with a Docker `HEALTHCHECK`. The
+server writes nothing to disk, so the container works with a read-only file
+system. The [Container](.github/workflows/container.yml) workflow builds the
+image and smoke-tests it (health check, page, metrics and a clean stop) for
+every pull request. Docker Hub often rate-limits shared CI runners, so the
+workflow builds from the same official image through Google's mirror
+(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine`); you can pass
+that build argument locally too. On every push to `main` it also publishes the image to
+`ghcr.io/charles2ke/open-workflows`, tagged with the commit SHA and `latest`.
+
+### Kubernetes
+
+[`deploy/kubernetes`](deploy/kubernetes) contains a Kustomize base:
+
+- a **Deployment** whose pods are spread across zones and nodes, rolling
+  updates that never drop below the desired count, startup, readiness
+  (`/readyz`) and liveness (`/healthz`) probes, CPU and memory requests, a
+  memory limit and a restricted security context (non-root, read-only root file
+  system, no capabilities). A 5-second `preStop` pause gives the load balancer
+  time to stop sending traffic before the server starts shutting down;
+- a **Service** on port 80;
+- a **HorizontalPodAutoscaler** that sets the replica count, from 3 to 20 at
+  70% CPU (requires the Kubernetes metrics server). The Deployment does not set
+  `replicas`, so re-applying the manifests does not reset a scaled-up count;
+- a **PodDisruptionBudget** that keeps at least 2 pods running during node
+  maintenance.
+
+```sh
+kubectl apply -k deploy/kubernetes
+```
+
+The GHCR package is private by default. Before deploying, either make
+`ghcr.io/charles2ke/open-workflows` public or configure image-pull credentials
+for the namespace so the cluster can pull it.
+
+To deploy a specific image, change `images` in
+`deploy/kubernetes/kustomization.yaml` (for example to a commit SHA tag). Add
+an Ingress or Gateway for your cluster to expose the Service outside it. Each
+pod runs one process (`WEB_CONCURRENCY=1`); scale with replicas rather than
+workers. `KEEP_ALIVE_TIMEOUT_MS` is set to 65000, above the 60-second idle
+timeout used by many load balancers; adjust it to yours. The CI workflow checks
+that the manifests build with `kubectl kustomize`; it does not deploy them to a
+cluster.
 
 ## Test
 
@@ -241,7 +307,7 @@ one saved version followed by an edit, and the phone screenshots show the demo
 before any run. They were taken with Playwright in Chromium at 1440×900 (phone
 screenshots at 390×844), so the embed code shows a local address.
 
-This is a local prototype, not a distributed execution service. Workflows,
+The studio itself is a local prototype, not a distributed execution service: scaling the server (see [Production deployment](#production-deployment)) serves the page to more visitors but does not share workflows between them. Workflows,
 versions and runs are saved in the current browser's local storage and can be
 lost if browser data is cleared. The natural-language assistant recognizes a
 small set of keywords; it does not call an AI model. Runs use sample feedback
