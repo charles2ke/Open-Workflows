@@ -25,7 +25,19 @@ function inlineScriptHashes(html) {
   return [...html.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/gi)].map(match => `'sha256-${hash(match[1], 'base64')}'`);
 }
 
-function securityHeaders(scriptHashes) {
+// Sources allowed to embed the designer (`/?embed`) in a frame. A value that
+// could add or end CSP directives is ignored and framing is denied.
+function embedFrameAncestors(value = process.env.EMBED_FRAME_ANCESTORS) {
+  const sources = String(value ?? '').trim();
+  if (!sources) return '*';
+  if (/[;,]/.test(sources)) {
+    console.error('Ignoring EMBED_FRAME_ANCESTORS because it contains ";" or ","; embedding is disabled');
+    return "'none'";
+  }
+  return sources.split(/\s+/).join(' ');
+}
+
+function securityHeaders(scriptHashes, frameAncestors) {
   const csp = [
     "default-src 'none'",
     `script-src 'self' ${scriptHashes.join(' ')}`.trim(),
@@ -35,14 +47,14 @@ function securityHeaders(scriptHashes) {
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${frameAncestors || "'none'"}`,
   ].join('; ');
   return {
     'Content-Security-Policy': csp,
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
+    ...(frameAncestors ? {} : { 'X-Frame-Options': 'DENY' }),
   };
 }
 
@@ -64,7 +76,7 @@ function loadAssets(root = __dirname) {
       },
     });
   }
-  return { assets, headers: securityHeaders(scriptHashes) };
+  return { assets, headers: securityHeaders(scriptHashes), embedHeaders: securityHeaders(scriptHashes, embedFrameAncestors()) };
 }
 
 function acceptedEncodings(header = '') {
@@ -107,7 +119,7 @@ function matchesETag(header, etag) {
 }
 
 function createServer(options = {}) {
-  const { assets, headers } = loadAssets(options.root);
+  const { assets, headers, embedHeaders } = loadAssets(options.root);
   let shuttingDown = false;
 
   const send = (request, response, status, body, extraHeaders = {}) => {
@@ -126,8 +138,11 @@ function createServer(options = {}) {
   const server = http.createServer((request, response) => {
     try {
       let pathname;
+      let embed;
       try {
-        pathname = new URL(request.url, 'http://localhost').pathname;
+        const url = new URL(request.url, 'http://localhost');
+        pathname = url.pathname;
+        embed = pathname === '/' && url.searchParams.has('embed');
       } catch {
         send(request, response, 400, 'Bad request');
         return;
@@ -161,7 +176,7 @@ function createServer(options = {}) {
       }
       const [encoding, variant] = selected;
       const assetHeaders = {
-        ...headers,
+        ...(embed ? embedHeaders : headers),
         'Cache-Control': 'no-cache',
         ETag: variant.etag,
         Vary: 'Accept-Encoding',
@@ -284,4 +299,4 @@ if (require.main === module) {
   else startWorker(port, !cluster.isWorker);
 }
 
-module.exports = { createServer, loadAssets, acceptedEncodings, matchesETag };
+module.exports = { createServer, loadAssets, acceptedEncodings, matchesETag, embedFrameAncestors };

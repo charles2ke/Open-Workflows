@@ -7,7 +7,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const zlib = require('node:zlib');
-const { createServer, acceptedEncodings, matchesETag } = require('../server');
+const { createServer, acceptedEncodings, matchesETag, embedFrameAncestors } = require('../server');
 
 const root = path.join(__dirname, '..');
 
@@ -59,6 +59,50 @@ test('allows the inline theme script in index.html through the CSP', () => withS
   const response = await request(port, { path: '/' });
   assert.ok(response.headers['content-security-policy'].includes(`'sha256-${digest}'`));
 }));
+
+test('allows the designer to be framed only through /?embed', () => withServer(async port => {
+  const embed = await request(port, { path: '/?embed' });
+  assert.equal(embed.status, 200);
+  assert.deepEqual(embed.body, fs.readFileSync(path.join(root, 'index.html')));
+  assert.match(embed.headers['content-security-policy'], /frame-ancestors \*$/);
+  assert.equal(embed.headers['x-frame-options'], undefined);
+  const revalidated = await request(port, { path: '/?embed=1&theme=light', headers: { 'If-None-Match': embed.headers.etag } });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers['x-frame-options'], undefined);
+
+  for (const pathname of ['/', '/?theme=light', '/app.js?embed', '/missing?embed']) {
+    const response = await request(port, { path: pathname });
+    assert.match(response.headers['content-security-policy'], /frame-ancestors 'none'$/, pathname);
+    assert.equal(response.headers['x-frame-options'], 'DENY', pathname);
+  }
+}));
+
+test('limits which sites can embed the designer with EMBED_FRAME_ANCESTORS', async () => {
+  assert.equal(embedFrameAncestors(undefined), '*');
+  assert.equal(embedFrameAncestors('  '), '*');
+  assert.equal(embedFrameAncestors("'self'  https://example.com"), "'self' https://example.com");
+  const error = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(embedFrameAncestors('https://example.com; script-src *'), "'none'");
+    assert.equal(embedFrameAncestors('https://a.example,https://b.example'), "'none'");
+  } finally {
+    console.error = error;
+  }
+  assert.equal(embedFrameAncestors("'none'"), "'none'");
+
+  const previous = process.env.EMBED_FRAME_ANCESTORS;
+  process.env.EMBED_FRAME_ANCESTORS = 'https://example.com';
+  try {
+    await withServer(async port => {
+      const response = await request(port, { path: '/?embed' });
+      assert.match(response.headers['content-security-policy'], /frame-ancestors https:\/\/example\.com$/);
+    });
+  } finally {
+    if (previous === undefined) delete process.env.EMBED_FRAME_ANCESTORS;
+    else process.env.EMBED_FRAME_ANCESTORS = previous;
+  }
+});
 
 test('compresses responses when the client accepts it', () => withServer(async port => {
   const original = fs.readFileSync(path.join(root, 'app.js'));
