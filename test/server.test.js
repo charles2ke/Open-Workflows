@@ -60,6 +60,15 @@ test('allows the inline theme script in index.html through the CSP', () => withS
   assert.ok(response.headers['content-security-policy'].includes(`'sha256-${digest}'`));
 }));
 
+test('loads web fonts in parallel with styles.css instead of through a blocking @import', () => {
+  const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.doesNotMatch(css, /@import/);
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts\.gstatic\.com" crossorigin>/);
+  const fonts = html.indexOf('href="https://fonts.googleapis.com/css2?');
+  assert.ok(fonts > 0 && fonts < html.indexOf('href="styles.css"'));
+});
+
 test('allows the designer to be framed only through /?embed', () => withServer(async port => {
   const embed = await request(port, { path: '/?embed' });
   assert.equal(embed.status, 200);

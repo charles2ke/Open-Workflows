@@ -37,7 +37,10 @@ let breakpoints = new Set();
 let debugLimit = null;
 let debugResult = null;
 const $ = selector => document.querySelector(selector);
+let saveTimer = null;
 const save = () => {
+  clearTimeout(saveTimer);
+  saveTimer = null;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     updateSaveStatus(true);
@@ -47,6 +50,16 @@ const save = () => {
     return false;
   }
 };
+// Typing saves after a short pause instead of on every keystroke, so large
+// workflows stay responsive. Pending changes are flushed when the page is hidden.
+const scheduleSave = () => {
+  if (saveTimer === null) updateSaveStatus(false);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 300);
+};
+const flushSave = () => { if (saveTimer !== null) save(); };
+addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 let toastTimer;
 function toast(message) {
@@ -122,7 +135,7 @@ function renderEditor(focusId) {
   ['name', 'description', 'config'].forEach(field => $(`#step-${field}`).addEventListener('input', event => {
     step[field] = event.target.value;
     evaluation = null;
-    save();
+    scheduleSave();
     const node = document.querySelector(`[data-step="${step.id}"] .node-copy strong`);
     if (node) node.textContent = step.name;
     if (field === 'name') $('.detail-type strong').textContent = step.name;
@@ -196,6 +209,7 @@ function runWorkflow() {
 }
 const sampleInput = () => (state.steps[0]?.type === 'trigger' ? state.steps[0].config : '');
 function renderTestResult() {
+  cancelAnimationFrame(testFrame);
   const debugging = debugLimit !== null;
   const result = Runner.runSteps(state.steps, testInput ?? sampleInput(), debugging ? { limit: debugLimit } : {});
   debugResult = result;
@@ -219,13 +233,15 @@ function startDebugging() {
   debugLimit = first < state.steps.length ? first : 0;
   renderTestResult();
 }
+let testFrame;
 function renderTest() {
   const usesSample = testInput === null;
   $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div class="debug-toolbar" role="toolbar" aria-label="Debugger"><strong>Debugger</strong><button class="button primary" id="debug-start">▷ Start debugging</button><button class="button secondary" id="debug-step">↓ Step</button><button class="button secondary" id="debug-continue">▷ Continue</button><button class="button secondary" id="debug-restart">↻ Restart</button><button class="button secondary" id="debug-stop">■ Stop debugging</button><span class="debug-hint">Click the circle next to a step to set a breakpoint. Debugging pauses at the first breakpoint, or before the first step if none are set.</span></div><div id="test-result" aria-live="polite"></div></div>`;
   $('#test-input').addEventListener('input', event => {
     testInput = event.target.value;
     $('#test-reset').disabled = false;
-    renderTestResult();
+    cancelAnimationFrame(testFrame);
+    testFrame = requestAnimationFrame(renderTestResult);
   });
   $('#test-reset').onclick = () => { testInput = null; renderTest(); $('#test-input').focus(); };
   $('#debug-start').onclick = () => { startDebugging(); (debugResult.status === 'Paused' ? $('#debug-step') : $('#debug-restart')).focus(); };

@@ -104,6 +104,45 @@ button or a simple natural-language instruction such as “add a condition” or
 “add a notification”. Run a workflow to preview its output, inspect run history
 and monitoring metrics, or use Evaluations to check its basic structure.
 
+| Add a step | Keyword assistant |
+| --- | --- |
+| ![Add a step dialog with trigger, agent, condition and action choices](docs/screenshots/add-step.png) | ![Keyword assistant with an instruction to add a notification step](docs/screenshots/assistant.png) |
+
+### Phones and tablets
+
+The studio adapts to the screen size. Below 760 pixels wide, the sidebar is
+hidden (the tabs give access to every section), the step details panel moves
+below the canvas, the heading buttons share the full width and the tabs scroll
+sideways. On screens 420 pixels wide or less, the breadcrumb shows only the
+workflow name. Text fields use a 16-pixel font on touch screens so the browser
+does not zoom in when you type. The layout has been checked for horizontal
+overflow at 320, 375, 768, 1024 and 1440 pixels wide.
+
+| Canvas | Step details | Live test |
+| --- | --- | --- |
+| ![Workflow canvas on a phone](docs/screenshots/mobile-editor.png) | ![Step details and assistant on a phone](docs/screenshots/mobile-details.png) | ![Live test on a phone](docs/screenshots/mobile-test.png) |
+
+### Performance
+
+- **Fonts load in parallel.** `index.html` connects to Google Fonts early and
+  loads the font stylesheet alongside `styles.css`, instead of `styles.css`
+  importing it, which made the browser wait for one file before requesting the
+  next. Text is shown in a system font until the web fonts arrive.
+- **Typing stays fast.** Edits to a step's name, description or instructions
+  are saved 300 ms after you stop typing, rather than on every keystroke, and
+  any pending change is saved when the page is hidden or closed. Other changes,
+  such as adding, moving or deleting a step, are saved immediately. In one
+  measurement in headless Chromium, with a saved workflow of 40 steps, 100 runs
+  and 30 versions, 200 keystrokes in a step field took about 2 seconds of script
+  time before this change and under 5 ms after it. Results depend on the device
+  and how much is saved.
+- **Live test redraws once per frame.** While you type in **Live test**, the
+  results are redrawn at most once per screen refresh.
+- **Lighter effects.** The large panels no longer blur what is behind them
+  (only the top bar, sidebar, zoom controls and dialog backdrop do), and the
+  animated step connectors move with GPU-friendly transforms. If your system
+  asks for reduced motion, animations and transitions are turned off.
+
 ### Live test
 
 Open **Live test** to try the workflow with different input without changing it.
@@ -151,6 +190,8 @@ for example:
 <iframe src="https://charles2ke.github.io/Open-Workflows/?embed" title="Open Workflows canvas" width="100%" height="640" style="border:0;max-width:100%"></iframe>
 ```
 
+![Embed dialog with the iframe code and a Copy code button](docs/screenshots/embed-code.png)
+
 The embedded page shows only the canvas, filling the frame: the steps, the
 **Add a step** button and the zoom controls. The sidebar, top bar, workflow
 title and buttons, tabs, step details panel and assistant are hidden, so
@@ -185,6 +226,8 @@ Use **Version history** to manage changes to a workflow:
   “Automatic backup before restoring version N”, so restoring never loses work.
 - **Delete** versions you no longer need.
 
+![Version history with a saved version, unsaved changes and a comparison](docs/screenshots/version-history.png)
+
 The 30 most recent versions are kept. The version-management logic lives in
 `versions.js` and is covered by `test/versions.test.js`.
 
@@ -192,8 +235,11 @@ The 30 most recent versions are kept. The version-management logic lives in
 | --- | --- | --- |
 | ![Run history showing a completed local preview run](docs/screenshots/run-history.png) | ![Evaluations showing passed structure checks](docs/screenshots/evaluations.png) | ![Monitoring dashboard with run metrics and recent activity](docs/screenshots/monitoring.png) |
 
-Screenshots are stored in [`docs/screenshots`](docs/screenshots) and show the
-default demo workflow after one run.
+Screenshots are stored in [`docs/screenshots`](docs/screenshots). Most show
+the default demo workflow after one run; the version history screenshot shows
+one saved version followed by an edit, and the phone screenshots show the demo
+before any run. They were taken with Playwright in Chromium at 1440×900 (phone
+screenshots at 390×844), so the embed code shows a local address.
 
 This is a local prototype, not a distributed execution service. Workflows,
 versions and runs are saved in the current browser's local storage and can be
