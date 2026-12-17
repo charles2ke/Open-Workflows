@@ -4,6 +4,49 @@ A browser-based workflow studio for exploring how to automate repetitive tasks.
 
 ![Workflow editor with the canvas and step details panel](docs/screenshots/editor.png)
 
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph Browser["Visitor's browser"]
+    direction LR
+    page["index.html + styles.css"]
+    app["app.js<br/>UI, canvas, assistant"]
+    versions["versions.js<br/>WorkflowVersions"]
+    runner["runner.js<br/>WorkflowRunner"]
+    storage[("localStorage<br/>workflows, versions,<br/>runs, theme")]
+    page --> app
+    app --> versions
+    app --> runner
+    app <--> storage
+  end
+
+  fonts["Google Fonts"]
+  pages["GitHub Pages"]
+  subgraph Node["server.js (Node.js, no dependencies)"]
+    assets["Page files in memory<br/>identity, gzip, Brotli"]
+    ops["/healthz, /readyz, /metrics"]
+  end
+  lb["Load balancer or<br/>Kubernetes Service"]
+
+  Browser -- "page files" --> pages
+  Browser -- "page files" --> lb
+  Browser -- "web fonts" --> fonts
+  lb --> assets
+  lb -. "probes, scrapes" .-> ops
+```
+
+Open Workflows is a static web app. The browser loads `index.html`,
+`styles.css` and three scripts: `versions.js` (version management) and
+`runner.js` (run and debug logic) are plain modules with no UI, and `app.js`
+uses them to draw the studio. Everything a visitor creates is kept in their
+browser's local storage; no workflow data is sent to a server. The page files
+are served either by GitHub Pages or by `server.js`, which keeps them in memory
+and adds health, readiness and metrics endpoints. Locally you open
+`server.js` directly; in production any number of stateless copies can run in
+containers or on Kubernetes behind a load balancer (see
+[Production deployment](#production-deployment)).
+
 ## Run locally
 
 Requires Node.js 18 or newer. From the repository directory, run:
