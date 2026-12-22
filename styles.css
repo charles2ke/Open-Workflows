@@ -150,6 +150,9 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .assistant-content input::placeholder{color:var(--muted)}
 .assistant-content form button{border:0;background:var(--gradient);color:#fff;border-radius:10px;width:36px;font-size:17px;box-shadow:0 6px 16px -6px #8b5cf6;transition:transform .2s}
 .assistant-content form button:hover{transform:translateY(-1px)}
+.assistant-content .assistant-reply{color:var(--text);margin:10px 0 0;line-height:1.5;overflow-wrap:anywhere}
+.assistant-content .assistant-reply:empty{display:none}
+.assistant-content .assistant-reply.error{color:var(--danger)}
 .assistant-foot{font-size:11px;color:var(--muted);margin-top:10px}
 .assistant-foot span{float:right}
 .hidden{display:none!important}

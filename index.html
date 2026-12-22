@@ -53,7 +53,7 @@
             <div class="canvas" id="canvas"><div class="canvas-top"><span><span class="green-dot"></span> WORKFLOW START</span><span>✦ &nbsp; YOUR WORKFLOW</span></div><div class="flow" id="flow"></div><div class="canvas-controls"><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Zoom in">+</button><button id="fit-canvas" aria-label="Reset zoom">⌗</button></div><div class="canvas-caption">YOUR IDEAS, ON AUTOPILOT <span>✳</span></div></div>
             <aside class="inspector"><div class="inspector-heading"><div><h3>Step details</h3><p>Configure your selected step</p></div><span class="inspector-menu">···</span></div><div id="step-details"></div></aside>
           </div>
-          <div class="assistant-box"><div class="assistant-icon">✦</div><div class="assistant-content"><div class="assistant-title">Build with a little help <span>KEYWORD ASSISTANT</span></div><p>Describe a step to add, and we'll help build your flow.</p><form id="prompt-form"><input id="prompt" aria-label="Describe a workflow change" placeholder="e.g. Add a step to summarize feedback by sentiment..." required><button type="submit" aria-label="Apply workflow instruction">↑</button></form><div class="assistant-foot">✧ &nbsp; Try “add a condition” or “add a notification” <span>Natural language, meet workflow magic.</span></div></div></div>
+          <div class="assistant-box"><div class="assistant-icon">✦</div><div class="assistant-content"><div class="assistant-title">Build with a little help <span>NL2FLOW ASSISTANT</span></div><p>Describe a change to create, show, update or delete steps in your flow.</p><form id="prompt-form"><input id="prompt" aria-label="Describe a workflow change" placeholder="e.g. Add a step to summarize feedback by sentiment..." required><button type="submit" aria-label="Apply workflow instruction">↑</button></form><p class="assistant-reply" id="assistant-reply" role="status" aria-live="polite"></p><div class="assistant-foot">✧ &nbsp; Try “add a notification to Sales after step 2”, “show the steps”, “rename step 2 to Triage” or “delete the last step” <span>Natural language, meet workflow magic.</span></div></div></div>
         </section>
         <section id="activity-view" class="view hidden"></section>
         <section id="evaluation-view" class="view hidden"></section>
@@ -66,6 +66,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="versions.js"></script>
   <script src="runner.js"></script>
+  <script src="nl2flow.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
