@@ -77,6 +77,10 @@ test('update: moves steps', () => {
   assert.deepEqual(names(run('move step 1 down')), ['Summarize feedback', 'New feedback received', 'Check sentiment', 'Send to team']);
   assert.deepEqual(names(run('move the action after step 1')), ['New feedback received', 'Send to team', 'Summarize feedback', 'Check sentiment']);
   assert.deepEqual(names(run('move step 4 to position 2')), ['New feedback received', 'Send to team', 'Summarize feedback', 'Check sentiment']);
+  assert.deepEqual(names(run('move step 1 after step 3')), ['Summarize feedback', 'Check sentiment', 'New feedback received', 'Send to team']);
+  assert.deepEqual(names(run('move step 1 before step 3')), ['Summarize feedback', 'New feedback received', 'Check sentiment', 'Send to team']);
+  assert.deepEqual(names(run('move step 1 after step 4')), ['Summarize feedback', 'Check sentiment', 'Send to team', 'New feedback received']);
+  assert.equal(run('move step 2 after step 2').ok, false);
   const same = run('move step 1 up');
   assert.equal(same.changed, false);
   assert.equal(same.message, '“New feedback received” is already step 1.');

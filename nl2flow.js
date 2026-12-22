@@ -198,9 +198,10 @@
       else if (/^(end|bottom)$/.test(where)) target = steps.length;
       else if (/^\d+$/.test(where)) target = Math.min(Math.max(Number(where), 1), steps.length + 1) - 1;
       else {
-        const anchor = findStep(steps, match[3], quotes);
+        const anchor = findStep(workflow.steps, match[3], quotes);
         if (anchor.error) return { ok: false, error: anchor.error };
-        target = anchor.index + (where === 'after' ? 1 : 0);
+        if (anchor.index === found.index) return { ok: false, error: 'A step can’t be moved relative to itself.' };
+        target = anchor.index - (anchor.index > found.index ? 1 : 0) + (where === 'after' ? 1 : 0);
       }
       steps.splice(target, 0, step);
       const changed = target !== found.index;
