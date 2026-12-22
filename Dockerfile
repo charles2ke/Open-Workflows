@@ -5,7 +5,7 @@ FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
-COPY --chown=root:root package.json server.js index.html styles.css app.js versions.js runner.js ./
+COPY --chown=root:root package.json server.js index.html styles.css app.js versions.js runner.js nl2flow.js ./
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

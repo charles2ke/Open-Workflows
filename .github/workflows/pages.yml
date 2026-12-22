@@ -28,7 +28,7 @@ jobs:
       - name: Prepare site
         run: |
           mkdir _site
-          cp index.html styles.css app.js versions.js runner.js _site/
+          cp index.html styles.css app.js versions.js runner.js nl2flow.js _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:

@@ -20,6 +20,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const Versions = window.WorkflowVersions;
 const Runner = window.WorkflowRunner;
+const NL2Flow = window.WorkflowNL2Flow;
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 let state;
 try {
@@ -157,13 +158,7 @@ function moveStep(index, direction) {
   save(); render();
 }
 function addStep(type) {
-  const templates = {
-    trigger: ['New trigger', 'Start the workflow with sample input.', ''],
-    agent: ['Summarize feedback', 'Create a concise summary of the feedback.', 'Summarize the key points.'],
-    condition: ['Check feedback', 'Continue when the feedback contains text.', 'Continue if feedback is not empty'],
-    action: ['Send notification', 'Prepare a notification.', 'Team'],
-  };
-  const [name, description, config] = templates[type];
+  const [name, description, config] = NL2Flow.TEMPLATES[type];
   const step = { id: id(), type, name, description, config };
   state.steps.push(step);
   selectedId = step.id;
@@ -338,12 +333,23 @@ $('#versions-button').onclick = () => {
 };
 $('#prompt-form').onsubmit = event => {
   event.preventDefault();
-  const prompt = $('#prompt').value.toLowerCase();
-  if (!/\b(add|create|insert)\b/.test(prompt)) { toast('Try “add a condition” or “add a notification”.'); return; }
-  const type = /\b(condition|check|filter)\b/.test(prompt) ? 'condition' : /\b(notif|notification|message|send|email|slack)\b/.test(prompt) ? 'action' : /\b(trigger|start)\b/.test(prompt) ? 'trigger' : /\b(summar|agent|analy|sentiment)\w*/.test(prompt) ? 'agent' : null;
-  if (!type) { toast('Try adding a trigger, summary, condition, or notification.'); return; }
+  const reply = $('#assistant-reply');
+  const result = NL2Flow.interpret($('#prompt').value, state, { id });
+  reply.classList.toggle('error', !result.ok);
+  if (!result.ok) { reply.textContent = result.error; return; }
   $('#prompt').value = '';
-  addStep(type);
+  state.name = result.workflow.name;
+  state.steps = result.workflow.steps;
+  if (result.selectedId) selectedId = result.selectedId;
+  else if (!state.steps.some(step => step.id === selectedId)) selectedId = undefined;
+  let message = result.message;
+  if (result.changed) {
+    evaluation = null;
+    if (!save()) message += ' Changes not saved. Check browser storage.';
+  }
+  reply.textContent = message;
+  currentView = 'editor';
+  render();
 };
 function changeZoom(value) { zoom = Math.max(70, Math.min(120, value)); renderEditor(); }
 $('#zoom-in').onclick = () => changeZoom(zoom + 10);
@@ -357,7 +363,7 @@ $('#reset-button').onclick = () => {
     toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');
   }
 };
-$('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or use the assistant to add a trigger, summary, condition, or notification. Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
+$('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or describe a change to the assistant: it can add steps (“add a condition after step 1”), show them (“show the steps”), update them (“rename step 2 to Triage”, “move the condition up”) and delete them (“delete the last step”). Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
 $('#embed-button').onclick = () => {
   const code = `<iframe src="${location.origin}${location.pathname}?embed" title="Open Workflows canvas" width="100%" height="640" style="border:0;max-width:100%"></iframe>`;
   openModal('Embed the workflow canvas', `<p>Paste this code into any web page to show only the workflow canvas, where visitors can view the steps, add steps and zoom. It works in desktop, tablet and mobile browsers. Add <code>&amp;theme=light</code> or <code>&amp;theme=dark</code> to the address to choose a theme. Workflows changed in an embedded canvas are saved in the visitor's browser; most current browsers keep them separate for each site that embeds it.</p><textarea class="embed-code" id="embed-code" readonly aria-label="Embed code">${escapeHTML(code)}</textarea><div class="embed-actions"><button class="button primary" id="copy-embed">Copy code</button></div><p id="embed-status" role="status" aria-live="polite"></p>`);

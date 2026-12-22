@@ -14,10 +14,12 @@ flowchart TB
     app["app.js<br/>UI, canvas, assistant"]
     versions["versions.js<br/>WorkflowVersions"]
     runner["runner.js<br/>WorkflowRunner"]
+    nl2flow["nl2flow.js<br/>WorkflowNL2Flow"]
     storage[("localStorage<br/>workflows, versions,<br/>runs, theme")]
     page --> app
     app --> versions
     app --> runner
+    app --> nl2flow
     app <--> storage
   end
 
@@ -37,9 +39,9 @@ flowchart TB
 ```
 
 Open Workflows is a static web app. The browser loads `index.html`,
-`styles.css` and three scripts: `versions.js` (version management) and
-`runner.js` (run and debug logic) are plain modules with no UI, and `app.js`
-uses them to draw the studio. Everything a visitor creates is kept in their
+`styles.css` and four scripts: `versions.js` (version management),
+`runner.js` (run and debug logic) and `nl2flow.js` (natural-language
+instructions) are plain modules with no UI, and `app.js` uses them to draw the studio. Everything a visitor creates is kept in their
 browser's local storage; no workflow data is sent to a server. The page files
 are served either by GitHub Pages or by `server.js`, which keeps them in memory
 and adds health, readiness and metrics endpoints. Locally you open
@@ -60,7 +62,7 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 ## Server
 
 `server.js` has no dependencies. It serves only `index.html`, `styles.css`,
-`app.js`, `versions.js` and `runner.js`; every other path returns 404.
+`app.js`, `versions.js`, `runner.js` and `nl2flow.js`; every other path returns 404.
 
 - **From memory:** it reads the files once at startup and keeps identity, gzip
   and Brotli versions in memory. Clients that send `Accept-Encoding` get the
@@ -179,7 +181,7 @@ npm run bench
 ```
 
 The script starts `server.js` on a free port and requests `/`, `/styles.css`,
-`/app.js`, `/versions.js` and `/runner.js` 500 times each, with 10 requests in flight at a time. For each
+`/app.js`, `/versions.js`, `/runner.js` and `/nl2flow.js` 500 times each, with 10 requests in flight at a time. For each
 path it prints the number of successful responses, latency percentiles
 (p50/p95/p99/max) and requests per second. A request succeeds only if it returns
 status 200 with a non-empty body. If any request fails, the script exits with a
@@ -191,7 +193,7 @@ takes to render the page.
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
-`index.html`, `styles.css`, `app.js`, `versions.js` and `runner.js` to
+`index.html`, `styles.css`, `app.js`, `versions.js`, `runner.js` and `nl2flow.js` to
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
@@ -209,13 +211,38 @@ bar to switch themes. Your choice is saved in this browser.
 ![Workflow editor in light theme](docs/screenshots/editor-light.png)
 
 Select a canvas step to edit, reorder, or delete it. Add a step using the canvas
-button or a simple natural-language instruction such as “add a condition” or
-“add a notification”. Run a workflow to preview its output, inspect run history
+button, or describe a change to the assistant below the canvas (see
+[Natural language to flows](#natural-language-to-flows-nl2flow)). Run a workflow to preview its output, inspect run history
 and monitoring metrics, or use Evaluations to check its basic structure.
 
-| Add a step | Keyword assistant |
+| Add a step | NL2Flow assistant |
 | --- | --- |
-| ![Add a step dialog with trigger, agent, condition and action choices](docs/screenshots/add-step.png) | ![Keyword assistant with an instruction to add a notification step](docs/screenshots/assistant.png) |
+| ![Add a step dialog with trigger, agent, condition and action choices](docs/screenshots/add-step.png) | ![NL2Flow assistant after adding a notification step from an instruction](docs/screenshots/assistant.png) |
+
+### Natural language to flows (NL2Flow)
+
+Type an instruction in the assistant box below the canvas and press Enter. The
+assistant can create, read, update and delete (CRUD) steps, and shows what it
+did, or why it could not, under the box:
+
+| Operation | Examples |
+| --- | --- |
+| Create | “add a condition”, “add a notification to Sales after step 2”, “insert a summary at the start”, “add a condition called "Has text" before the action”, “create a trigger, a summary and a check, then a notification to Support” |
+| Read | “show the steps”, “what does step 2 do?”, “select the condition” |
+| Update | “rename step 2 to Triage”, “rename the workflow to Daily digest”, “set the destination of step 4 to Sales team”, “change the instructions of the summary to translate to French”, “move the condition up”, “move step 4 after step 1” |
+| Delete | “delete the last step”, “remove step 3”, “delete the second condition” |
+
+Steps are found by name, number (“step 2”, “2nd”), position (“first”, “last”)
+or type (“the condition”, “the notification”); “the second condition” means the
+second condition step. Put a name in double quotes if it contains words such as
+“to”, “after” or “before”. If an instruction is ambiguous, for example two steps
+match, nothing changes and the assistant asks you to be more specific. Changes
+are saved like any other edit; to undo one, restore a version you saved earlier.
+
+![NL2Flow assistant listing the steps of the workflow](docs/screenshots/nl2flow.png)
+
+The assistant matches keywords and simple phrases in `nl2flow.js` (covered by
+`test/nl2flow.test.js`); it does not call an AI model.
 
 ### Phones and tablets
 
@@ -352,8 +379,8 @@ screenshots at 390×844), so the embed code shows a local address.
 
 The studio itself is a local prototype, not a distributed execution service: scaling the server (see [Production deployment](#production-deployment)) serves the page to more visitors but does not share workflows between them. Workflows,
 versions and runs are saved in the current browser's local storage and can be
-lost if browser data is cleared. The natural-language assistant recognizes a
-small set of keywords; it does not call an AI model. Runs use sample feedback
+lost if browser data is cleared. The NL2Flow assistant recognizes a
+small set of keywords and phrases; it does not call an AI model. Runs use sample feedback
 and a deterministic text summary, conditions check for non-empty text, and
 actions prepare output without sending messages or contacting external services.
 Agent instructions, condition labels and destination labels are descriptive;
