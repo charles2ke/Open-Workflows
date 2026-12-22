@@ -47,6 +47,18 @@
     return TYPE_WORDS.find(([, pattern]) => pattern.test(lower))?.[0] || null;
   }
 
+  function containsWholeName(value, name) {
+    let start = text(value).indexOf(name);
+    while (start !== -1) {
+      const before = Array.from(text(value).slice(0, start)).at(-1);
+      const after = Array.from(text(value).slice(start + name.length))[0];
+      const isWord = character => character && /[\p{L}\p{N}_]/u.test(character);
+      if (!isWord(before) && !isWord(after)) return true;
+      start = text(value).indexOf(name, start + 1);
+    }
+    return false;
+  }
+
   // Finds the step a phrase refers to: a quoted name, a step name, a number
   // (“step 2”, “2nd”), an ordinal (“the last step”, “the second condition”), a
   // unique partial name or a unique step type. Returns { index } or { error }.
@@ -66,12 +78,12 @@
     if (quoted) {
       const name = text(quotes[quoted[1]]).trim().toLowerCase();
       const exact = names.flatMap((item, index) => (item === name ? [index] : []));
-      const partial = names.flatMap((item, index) => (name && item.includes(name) ? [index] : []));
+      const partial = names.flatMap((item, index) => (name && containsWholeName(item, name) ? [index] : []));
       return pick(exact, quoteMark(quotes[quoted[1]])) || pick(partial, quoteMark(quotes[quoted[1]])) || { error: `No step is named ${quoteMark(quotes[quoted[1]])}.` };
     }
-    const longest = Math.max(0, ...names.filter(name => name && lower.includes(name)).map(name => name.length));
+    const longest = Math.max(0, ...names.filter(name => name && containsWholeName(lower, name)).map(name => name.length));
     if (longest) {
-      const found = pick(names.flatMap((name, index) => (name.length === longest && lower.includes(name) ? [index] : [])), quoteMark(clean(restored)));
+      const found = pick(names.flatMap((name, index) => (name.length === longest && containsWholeName(lower, name) ? [index] : [])), quoteMark(clean(restored)));
       if (found) return found;
     }
     const number = lower.match(/(?:\bstep|#|\bnumber|\bno\.?)\s*(\d+)\b/) || lower.match(/^(\d+)$/);
@@ -86,8 +98,8 @@
     }
     const partialText = lower.replace(/^(?:the|a|an)\s+/, '').replace(/\s+(?:step|node)$/, '').trim();
     if (partialText.length >= 3) {
-      const partial = names.flatMap((name, index) => (name.includes(partialText) ? [index] : []));
-      if (partial.length === 1 || (partial.length > 1 && !type)) return pick(partial, quoteMark(partialText));
+      const partial = names.flatMap((name, index) => (containsWholeName(name, partialText) ? [index] : []));
+      if (partial.length) return pick(partial, quoteMark(partialText));
     }
     if (type) {
       const matches = steps.flatMap((step, index) => (step.type === type ? [index] : []));
@@ -133,12 +145,22 @@
       const called = rest.match(/\b(?:called|named|titled)\s+(.+)$/i);
       if (called) { name = called[1].trim(); rest = rest.slice(0, called.index); }
     }
-    const type = typeOf(rest) || (name && typeOf(name));
+    const kindPhrase = rest.split(/\b(?:to|that|which)\b/i, 1)[0];
+    const kindType = typeOf(kindPhrase);
+    const type = kindType || typeOf(rest) || (name && typeOf(name));
     if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition or notification.` };
     let [defaultName, description, config] = TEMPLATES[type];
     if (type === 'action') {
-      const target = rest.match(/^.*\b(?:to|for)\s+(?:the\s+)?(.+)$/i);
-      if (target && !typeOf(target[1])) config = capitalize(target[1].trim());
+      const connectors = [...rest.matchAll(/\b(?:to|for)\s+(?:the\s+)?/gi)];
+      const firstTarget = connectors[0] && rest.slice(connectors[0].index + connectors[0][0].length);
+      const startsTask = value => /^(?:notifying|notify|sending|send|posting|post|e-?mailing|e-?mail|messaging|message)\b\s+/i.test(value);
+      const targetConnector = startsTask(firstTarget || '') ? connectors[1] : connectors[0];
+      const target = targetConnector && rest.slice(targetConnector.index + targetConnector[0].length).trim();
+      if (target && !startsTask(target)) config = capitalize(target);
+      if (!target && !connectors.length) {
+        const label = rest.match(/^(?:(?:a|an|the)\s+)?(.+?)\s+(?:notifications?|messages?|e-?mails?|actions?|outputs?)\b/i);
+        if (label && typeOf(label[1])) config = capitalize(label[1].trim());
+      }
     }
     if (type === 'agent') {
       const task = rest.match(/\b(?:to|that|which)\s+(.+)$/i);

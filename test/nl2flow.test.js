@@ -29,6 +29,24 @@ test('create: places steps before or after another step and reads names and sett
   const after = run('add a slack message to the sales channel after the trigger');
   assert.deepEqual(names(after), ['New feedback received', 'Send notification', 'Summarize feedback', 'Check sentiment', 'Send to team']);
   assert.equal(after.workflow.steps[1].config, 'Sales channel');
+  const agent = run('add an agent to translate feedback if needed').workflow.steps.at(-1);
+  assert.equal(agent.type, 'agent');
+  assert.equal(agent.config, 'Translate feedback if needed.');
+  assert.equal(run('add a notification to Slack').workflow.steps.at(-1).config, 'Slack');
+  assert.equal(run('add a notification for the AI team').workflow.steps.at(-1).config, 'AI team');
+  assert.equal(run('add a notification to SendGrid').workflow.steps.at(-1).config, 'SendGrid');
+  assert.equal(run('add a notification to Postmark').workflow.steps.at(-1).config, 'Postmark');
+  assert.equal(run('add a Slack notification').workflow.steps.at(-1).config, 'Slack');
+  assert.equal(run('add a SendGrid notification').workflow.steps.at(-1).config, 'SendGrid');
+  assert.equal(run('add a Postmark notification').workflow.steps.at(-1).config, 'Postmark');
+  assert.equal(run('add an AI team notification').workflow.steps.at(-1).config, 'AI team');
+  assert.equal(run('add a notification to the Operations team for US customers').workflow.steps.at(-1).config, 'Operations team for US customers');
+  assert.equal(run('add a step to summarize feedback').workflow.steps.at(-1).type, 'agent');
+  const genericAction = run('add a step to send a message').workflow.steps.at(-1);
+  assert.equal(genericAction.type, 'action');
+  assert.equal(genericAction.config, 'Team');
+  assert.equal(run('add a step to send feedback to Slack').workflow.steps.at(-1).config, 'Slack');
+  assert.equal(run('add an action for sending a message').workflow.steps.at(-1).config, 'Team');
   const before = run('insert a condition called "Has text" before step 4');
   assert.equal(before.workflow.steps[3].name, 'Has text');
   assert.equal(run('add a summary at the start').workflow.steps[0].type, 'agent');
@@ -97,6 +115,17 @@ test('delete: removes the referenced step and selects a neighbour', () => {
   assert.equal(run('delete the second condition', extra).workflow.steps.length, 4);
   assert.equal(run('delete the 2nd condition', extra).workflow.steps.some(step => step.id === 'new-1'), false);
   assert.equal(run('delete step 1', { name: '', steps: [workflow().steps[0]] }).selectedId, null);
+  const shortName = run('delete the last step', { name: '', steps: [
+    { id: 'a', type: 'agent', name: 'A' },
+    { id: 'f', type: 'agent', name: 'Finish' },
+  ] });
+  assert.deepEqual(names(shortName), ['A']);
+  assert.equal(shortName.message, 'Deleted “Finish”.');
+  const wordSubstring = run('delete the last step', { name: '', steps: [
+    { id: 'l', type: 'agent', name: 'Lasting' },
+    { id: 'f', type: 'agent', name: 'Finish' },
+  ] });
+  assert.deepEqual(names(wordSubstring), ['Lasting']);
 });
 
 test('reports instructions it cannot apply instead of guessing', () => {
@@ -106,6 +135,13 @@ test('reports instructions it cannot apply instead of guessing', () => {
   assert.equal(run('delete step 9').error, 'There is no step 9; the workflow has 4 steps.');
   assert.equal(run('delete feedback').error, '2 steps match “feedback”. Say which one, for example “step 1”.');
   assert.match(run('delete the condition', run('add a condition').workflow).error, /^2 steps match/);
+  const sentiment = { name: '', steps: [
+    { id: 'c', type: 'condition', name: 'Check sentiment' },
+    { id: 'a', type: 'agent', name: 'Sentiment review' },
+  ] };
+  assert.equal(run('delete sentiment', sentiment).error, '2 steps match “sentiment”. Say which one, for example “step 1”.');
+  assert.equal(run('delete alice', { name: '', steps: [{ id: 'm', type: 'agent', name: 'Malice' }] }).ok, false);
+  assert.equal(run('delete "alice"', { name: '', steps: [{ id: 'm', type: 'agent', name: 'Malice' }] }).ok, false);
   assert.equal(run('delete "Missing"').error, 'No step is named “Missing”.');
   assert.equal(run('rename step 2 to').ok, false);
   assert.equal(run('change step 2 to Triage').ok, false);
