@@ -169,8 +169,9 @@ npm test
 ```
 
 Uses Node's built-in test runner. The [CI](.github/workflows/ci.yml) workflow
-runs the tests and the benchmark on Node.js 18, 20, 22 and 24 for every pull
-request and every push to `main`.
+runs the tests and the benchmark on Node.js 18, 20, 22 and 24, and the
+[UI benchmark](#ui-benchmark) on Node.js 24, for every pull request and every
+push to `main`.
 
 ## Benchmark
 
@@ -189,6 +190,73 @@ non-zero code. Set `BENCH_REQUESTS` and `BENCH_CONCURRENCY` to change the number
 of requests and how many run at once. Results depend on the machine. The script
 measures only the local Node server, not GitHub Pages or how long the browser
 takes to render the page.
+
+### UI benchmark
+
+To measure how quickly the studio responds with large workflows, install
+Playwright and Chromium once (they are not saved as dependencies), then run the
+UI benchmark:
+
+```sh
+npm install --no-save playwright
+npx playwright install chromium
+npm run bench:ui
+```
+
+`bench-ui.js` starts `server.js` on a free port and opens the studio in headless
+Chromium at 1440×900 with a saved workflow of 50, 100 and 150 steps, 100 runs
+and 30 versions. For each size it repeats common actions 10 times: selecting,
+renaming, moving, adding and deleting a step, zooming, asking the assistant to
+show the steps, opening version history, running the workflow, switching tabs,
+typing in **Live test** and stepping through the debugger. It also loads the
+page three times. For each action it prints two medians:
+
+- **work ms:** time for the action's script, style and layout work.
+- **next frame ms:** time until the next frame is drawn, which is closer to what
+  you notice. It is rounded up to the display's frame rate (about 16.7 ms).
+
+It also prints the slowest work time. The script checks the results as it goes:
+the canvas must show the right number of steps after loading, adding and
+deleting, the step name on the canvas must match the name field, version
+history must list 30 versions, the live test must list every step, the changes
+must be saved, and the page must not throw an error. If a check fails, the
+script exits with a non-zero code.
+
+Settings:
+
+- `BENCH_UI_STEPS`: comma-separated workflow sizes. The default is `50,100,150`.
+- `BENCH_UI_REPEAT`: how many times to repeat each action. The default is 10.
+- `BENCH_UI_CPU_THROTTLE`: slow the CPU down, for example `4` for 4× slower, to
+  approximate a mid-range phone.
+- `BENCH_UI_BUDGET_MS`: fail if an action's median work time (page load not
+  included) is above this many milliseconds.
+- `CHROME_PATH`: use another Chromium or Chrome executable.
+
+The CI workflow runs the UI benchmark on Node.js 24 with a 100 ms budget, so it
+fails only on large slowdowns.
+
+Median work time in milliseconds with the CPU slowed down 4×, before and after
+the optimizations listed under [Performance](#performance). Measured once in
+headless Chromium 161 on the development container; results vary between runs
+and machines.
+
+| Action | 50 steps before → after | 100 steps before → after | 150 steps before → after |
+| --- | --- | --- | --- |
+| Load page (until the load event) | 150 → 112 | 201 → 185 | 293 → 175 |
+| Select a step | 31 → 8 | 57 → 9 | 84 → 11 |
+| Move a step | 40 → 11 | 68 → 12 | 100 → 15 |
+| Add a step | 51 → 31 | 112 → 33 | 139 → 39 |
+| Delete a step | 39 → 19 | 65 → 21 | 87 → 26 |
+| Zoom | 42 → 22 | 61 → 24 | 79 → 29 |
+| Assistant: show the steps | 29 → 7 | 52 → 7 | 71 → 9 |
+| Open version history | 51 → 43 | 69 → 51 | 85 → 60 |
+| Run workflow | 69 → 30 | 85 → 34 | 104 → 34 |
+| Open the editor | 37 → 15 | 49 → 17 | 67 → 22 |
+| Debugger: step | 16 → 16 | 30 → 31 | 39 → 43 |
+
+Without CPU slowdown, every action except page load took a median of 11 ms or
+less at 150 steps after the changes. The live test and debugger were not
+changed: their time still grows with the number of steps.
 
 ## Publish to GitHub Pages
 
@@ -272,6 +340,24 @@ overflow at 320, 375, 768, 1024 and 1440 pixels wide.
   and 30 versions, 200 keystrokes in a step field took about 2 seconds of script
   time before this change and under 5 ms after it. Results depend on the device
   and how much is saved.
+- **The canvas updates only what changed.** Selecting, renaming, moving,
+  adding or deleting a step updates that step's box on the canvas instead of
+  rebuilding every step, and zooming no longer redraws the canvas or the step
+  details. Steps scrolled out of view are skipped when the browser lays out
+  and draws the page (`content-visibility: auto`).
+- **Saving does not rewrite versions.** Saved versions are kept under their own
+  key in local storage (`open-workflows-v1-versions`) and are written only when
+  a version is saved, restored or deleted. Before, every edit rewrote all 30
+  snapshots; for a 150-step workflow that was about 850 KB per save. Workflows
+  saved in the older single-key format are moved over on the next save; if the
+  browser has no room for the move, the studio keeps saving in the older
+  format.
+- **Dates are formatted with one shared formatter**, which makes run history,
+  monitoring and version history faster to draw.
+- **Damaged saves still load.** Steps with an unknown type, entries that are
+  not objects and versions without steps are skipped when the page loads, and
+  dates that cannot be read show as “Unknown date”, instead of stopping the
+  studio from loading.
 - **Live test redraws once per frame.** While you type in **Live test**, the
   results are redrawn at most once per screen refresh.
 - **Lighter effects.** The large panels no longer blur what is behind them

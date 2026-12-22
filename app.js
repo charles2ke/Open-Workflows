@@ -28,6 +28,8 @@ const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const VERSIONS_KEY = `${STORAGE_KEY}-versions`;
 const versionIds = versions => versions.map(version => version.id).join('\n');
 let savedVersionIds = null;
+// True while versions are still stored inside STORAGE_KEY (the older format).
+let versionsInMainKey = false;
 // Drops steps, runs and versions that the page cannot show, so a damaged save
 // does not stop the studio from loading.
 const isObject = value => Boolean(value) && typeof value === 'object';
@@ -36,10 +38,11 @@ let state;
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
   if (isObject(saved) && !Array.isArray(saved.versions)) {
-    const versions = JSON.parse(localStorage.getItem(VERSIONS_KEY));
+    let versions = null;
+    try { versions = JSON.parse(localStorage.getItem(VERSIONS_KEY)); } catch {}
     saved.versions = Array.isArray(versions) ? versions : [];
     savedVersionIds = versionIds(saved.versions.filter(isObject));
-  }
+  } else if (isObject(saved)) versionsInMainKey = true;
   state = isObject(saved) && Array.isArray(saved.steps) && Array.isArray(saved.runs) ? saved : copy(defaults);
 } catch {
   state = copy(defaults);
@@ -65,10 +68,20 @@ const save = () => {
     const { versions, ...workflow } = state;
     const ids = versionIds(versions);
     if (ids !== savedVersionIds) {
-      localStorage.setItem(VERSIONS_KEY, JSON.stringify(versions));
+      try {
+        localStorage.setItem(VERSIONS_KEY, JSON.stringify(versions));
+      } catch (error) {
+        // Moving versions out of the older format briefly stores them twice. If
+        // that does not fit, keep saving everything in one key as before.
+        if (!versionsInMainKey) throw error;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        updateSaveStatus(true);
+        return true;
+      }
       savedVersionIds = ids;
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(workflow));
+    versionsInMainKey = false;
     updateSaveStatus(true);
     return true;
   } catch {
