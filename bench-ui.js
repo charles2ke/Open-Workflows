@@ -85,7 +85,10 @@ async function benchmarkSize(browser, origin, count) {
   const record = (name, ms) => { (samples[name] ||= []).push(typeof ms === 'number' ? { work: ms, frame: ms } : ms); };
   // Playwright evaluates the expression itself, so the page's Content Security
   // Policy (which blocks eval) still applies only to the page's own scripts.
-  const time = (name, action, arg) => page.evaluate(`window.__time(() => (${action})(${JSON.stringify(arg ?? null)}))`).then(ms => record(name, ms));
+  const time = async (name, action, arg) => {
+    await page.evaluate(value => { window.__benchArg = value; }, arg ?? null);
+    record(name, await page.evaluate(`window.__time(() => (${action})(window.__benchArg))`));
+  };
   const nodes = () => page.evaluate(() => document.querySelectorAll('#flow .flow-node').length);
 
   for (let i = 0; i < Math.min(repeat, 3); i++) {
