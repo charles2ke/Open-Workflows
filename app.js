@@ -22,13 +22,32 @@ const Versions = window.WorkflowVersions;
 const Runner = window.WorkflowRunner;
 const NL2Flow = window.WorkflowNL2Flow;
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+// Versions are kept under their own key and written only when they change, so
+// saving an edit does not rewrite every saved snapshot of a large workflow.
+// Workflows saved before this change keep their versions in STORAGE_KEY.
+const VERSIONS_KEY = `${STORAGE_KEY}-versions`;
+const versionIds = versions => versions.map(version => version.id).join('\n');
+let savedVersionIds = null;
+// Drops steps, runs and versions that the page cannot show, so a damaged save
+// does not stop the studio from loading.
+const isObject = value => Boolean(value) && typeof value === 'object';
+const cleanSteps = steps => steps.filter(step => isObject(step) && Object.hasOwn(types, step.type)).map(step => ({ ...step, id: String(step.id ?? id()), name: String(step.name ?? ''), description: String(step.description ?? ''), config: String(step.config ?? '') }));
 let state;
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-  state = saved && Array.isArray(saved.steps) && Array.isArray(saved.runs) && Array.isArray(saved.versions) ? saved : copy(defaults);
+  if (isObject(saved) && !Array.isArray(saved.versions)) {
+    const versions = JSON.parse(localStorage.getItem(VERSIONS_KEY));
+    saved.versions = Array.isArray(versions) ? versions : [];
+    savedVersionIds = versionIds(saved.versions.filter(isObject));
+  }
+  state = isObject(saved) && Array.isArray(saved.steps) && Array.isArray(saved.runs) ? saved : copy(defaults);
 } catch {
   state = copy(defaults);
 }
+state.name = String(state.name ?? '');
+state.steps = cleanSteps(state.steps);
+state.runs = state.runs.filter(isObject);
+state.versions = state.versions.filter(version => isObject(version) && Array.isArray(version.steps)).map(version => ({ ...version, steps: cleanSteps(version.steps) }));
 let selectedId = state.steps[1]?.id || state.steps[0]?.id;
 let currentView = 'editor';
 let zoom = 100;
@@ -43,7 +62,13 @@ const save = () => {
   clearTimeout(saveTimer);
   saveTimer = null;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const { versions, ...workflow } = state;
+    const ids = versionIds(versions);
+    if (ids !== savedVersionIds) {
+      localStorage.setItem(VERSIONS_KEY, JSON.stringify(versions));
+      savedVersionIds = ids;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(workflow));
     updateSaveStatus(true);
     return true;
   } catch {
@@ -61,7 +86,12 @@ const scheduleSave = () => {
 const flushSave = () => { if (saveTimer !== null) save(); };
 addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
-const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// One formatter for every date: creating one per call is slow in long lists.
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const date = value => {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? 'Unknown date' : dateFormat.format(parsed);
+};
 let toastTimer;
 function toast(message) {
   const element = $('#toast');
@@ -96,29 +126,76 @@ function render(focusId) {
   if (currentView === 'monitor') renderMonitor();
   if (currentView === 'test') renderTest();
 }
+// The canvas keeps one button and one connector per step and only adds,
+// removes, moves or updates the ones that changed, instead of rebuilding every
+// step on each change. This keeps large workflows responsive.
+const flowNodes = new Map();
+function updateFlowNode(item, step) {
+  if (item.type !== step.type) {
+    const type = types[step.type];
+    item.icon.className = `node-icon ${step.type}`;
+    item.icon.textContent = type.icon;
+    item.label.textContent = type.label;
+    item.type = step.type;
+  }
+  if (item.name !== step.name) { item.title.textContent = step.name; item.name = step.name; }
+}
+// Each step has a button and the connector above it; the style sheet hides the
+// connector above the first step. The last connector leads to the Add a step
+// button.
+function syncFlow() {
+  const flow = $('#flow');
+  if (!$('#add-step')) flow.innerHTML = '<div class="connector"><span>+</span></div><button class="add-step" id="add-step" data-focus-id="add-step">＋ &nbsp; Add a step</button>';
+  // Step ids should be unique; a duplicate still gets its own button.
+  const seen = new Set();
+  const keys = state.steps.map((step, index) => {
+    const key = seen.has(step.id) ? `${step.id}\n${index}` : step.id;
+    seen.add(key);
+    return key;
+  });
+  const current = new Set(keys);
+  for (const [key, item] of flowNodes) {
+    if (!current.has(key)) { item.connector.remove(); item.node.remove(); flowNodes.delete(key); }
+  }
+  let cursor = flow.firstElementChild;
+  state.steps.forEach((step, index) => {
+    let item = flowNodes.get(keys[index]);
+    if (!item) {
+      const connector = document.createElement('div');
+      connector.className = 'connector';
+      connector.innerHTML = '<span>+</span>';
+      const node = document.createElement('button');
+      node.className = 'flow-node';
+      node.dataset.step = step.id;
+      node.dataset.focusId = `step-${step.id}`;
+      node.innerHTML = '<span class="node-icon"></span><span class="node-copy"><small></small><strong></strong></span><span class="node-dots">···</span>';
+      item = { connector, node, icon: node.firstChild, label: node.querySelector('small'), title: node.querySelector('strong'), type: null, name: null };
+      flowNodes.set(keys[index], item);
+    }
+    updateFlowNode(item, step);
+    item.node.classList.toggle('selected', step.id === selectedId);
+    if (item.connector === cursor) cursor = item.node.nextElementSibling;
+    else { flow.insertBefore(item.connector, cursor); flow.insertBefore(item.node, cursor); }
+  });
+}
 function renderEditor(focusId) {
   const flow = $('#flow');
   const details = $('#step-details');
   const activeElement = document.activeElement;
   const editorHadFocus = flow.contains(activeElement) || details.contains(activeElement);
   const focusTarget = focusId || (editorHadFocus ? activeElement.dataset.focusId : null);
+  const findFocus = target => {
+    if (target?.startsWith('step-')) return flowNodes.get(target.slice(5))?.node;
+    if (target === 'add-step') return $('#add-step');
+    return [...details.querySelectorAll('[data-focus-id]')].find(element => element.dataset.focusId === target);
+  };
   const restoreFocus = () => {
     if (!focusTarget) return;
-    const target = [...flow.querySelectorAll('[data-focus-id]'), ...details.querySelectorAll('[data-focus-id]')]
-      .find(element => element.dataset.focusId === focusTarget);
-    const selectedNode = [...flow.querySelectorAll('[data-focus-id]')]
-      .find(element => element.dataset.focusId === `step-${selectedId}`);
-    (target?.disabled ? selectedNode : target)?.focus();
+    const target = findFocus(focusTarget);
+    (target?.disabled ? findFocus(`step-${selectedId}`) : target)?.focus();
   };
-  $('#flow').innerHTML = state.steps.map((step, index) => {
-    const type = types[step.type];
-    return `${index ? '<div class="connector"><span>+</span></div>' : ''}
-      <button class="flow-node ${step.id === selectedId ? 'selected' : ''}" data-step="${escapeHTML(step.id)}" data-focus-id="step-${escapeHTML(step.id)}">
-        <span class="node-icon ${step.type}">${type.icon}</span><span class="node-copy"><small>${type.label}</small><strong>${escapeHTML(step.name)}</strong></span><span class="node-dots">···</span>
-      </button>`;
-  }).join('') + '<div class="connector"><span>+</span></div><button class="add-step" id="add-step" data-focus-id="add-step">＋ &nbsp; Add a step</button>';
-  $('#flow').style.zoom = `${zoom}%`;
-  $('#zoom-label').textContent = `${zoom}%`;
+  syncFlow();
+  applyZoom();
   const step = state.steps.find(item => item.id === selectedId);
   if (!step) {
     $('#step-details').innerHTML = '<p class="empty">Select a step to edit its details.</p>';
@@ -137,8 +214,8 @@ function renderEditor(focusId) {
     step[field] = event.target.value;
     evaluation = null;
     scheduleSave();
-    const node = document.querySelector(`[data-step="${step.id}"] .node-copy strong`);
-    if (node) node.textContent = step.name;
+    const item = flowNodes.get(step.id);
+    if (item) updateFlowNode(item, step);
     if (field === 'name') $('.detail-type strong').textContent = step.name;
   }));
   $('#move-up').onclick = () => moveStep(index, -1);
@@ -351,7 +428,11 @@ $('#prompt-form').onsubmit = event => {
   currentView = 'editor';
   render();
 };
-function changeZoom(value) { zoom = Math.max(70, Math.min(120, value)); renderEditor(); }
+function applyZoom() {
+  $('#flow').style.zoom = `${zoom}%`;
+  $('#zoom-label').textContent = `${zoom}%`;
+}
+function changeZoom(value) { zoom = Math.max(70, Math.min(120, value)); applyZoom(); }
 $('#zoom-in').onclick = () => changeZoom(zoom + 10);
 $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);

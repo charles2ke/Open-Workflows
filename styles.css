@@ -94,7 +94,7 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .canvas{position:relative;overflow:auto;background-image:radial-gradient(60% 50% at 50% 30%,var(--accent-soft),transparent 70%),radial-gradient(var(--grid-dot) 1px,transparent 1px);background-size:100% 100%,20px 20px;min-height:580px}
 .canvas-top{display:flex;justify-content:space-between;color:var(--muted);letter-spacing:1.3px;font-size:9.5px;font-weight:700;padding:20px 22px}
 .flow{width:330px;max-width:calc(100% - 40px);margin:0 auto 64px;transform-origin:top center}
-.flow-node{width:100%;background:var(--surface-solid);border:1px solid var(--border-strong);border-radius:14px;padding:12px 13px;display:flex;align-items:center;text-align:left;gap:12px;box-shadow:0 10px 30px -14px #000000aa;color:var(--text);position:relative;transition:transform .2s,box-shadow .2s,border-color .2s}
+.flow-node{content-visibility:auto;contain-intrinsic-block-size:auto 64px;width:100%;background:var(--surface-solid);border:1px solid var(--border-strong);border-radius:14px;padding:12px 13px;display:flex;align-items:center;text-align:left;gap:12px;box-shadow:0 10px 30px -14px #000000aa;color:var(--text);position:relative;transition:transform .2s,box-shadow .2s,border-color .2s}
 .flow-node:hover{transform:translateY(-2px);border-color:var(--accent)}
 .flow-node.selected{border-color:transparent;background:linear-gradient(var(--surface-solid),var(--surface-solid)) padding-box,var(--gradient) border-box;box-shadow:var(--glow)}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
@@ -107,9 +107,10 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .node-copy small{display:block;font-size:9.5px;letter-spacing:1px;font-weight:700;color:var(--muted);margin-bottom:4px}
 .node-copy strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .node-dots{color:var(--muted);font-size:18px}
-.connector{height:32px;display:flex;justify-content:center;align-items:center;position:relative;overflow:hidden}
+.connector{content-visibility:auto;height:32px;display:flex;justify-content:center;align-items:center;position:relative;overflow:hidden}
 .connector:before{content:"";position:absolute;top:0;left:calc(50% - 1px);height:96px;width:2px;background:linear-gradient(var(--accent),var(--cyan));background-size:100% 64px;opacity:.7;border-radius:2px;transform:translateY(-64px);will-change:transform;animation:flow 2.4s linear infinite}
 @keyframes flow{to{transform:none}}
+.flow>.connector:first-child:not(:nth-last-child(2)){display:none}
 .connector span{position:absolute;background:var(--surface-solid);border:1px solid var(--border-strong);border-radius:50%;width:18px;height:18px;display:grid;place-items:center;font-size:11px;color:var(--muted)}
 .add-step{display:block;width:100%;border:1px dashed var(--border-strong);border-radius:14px;background:var(--surface-2);padding:12px;color:var(--muted);font-size:12px;font-weight:700;transition:border-color .2s,color .2s,background .2s}
 .add-step:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
