@@ -26,3 +26,22 @@ jobs:
         run: npm test
       - name: Benchmark
         run: npm run bench
+
+  ui-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright@1.66.1
+          npx playwright install --with-deps chromium
+      - name: UI benchmark (50, 100 and 150 steps)
+        run: npm run bench:ui
+        env:
+          # Fails only on large regressions; typical medians are far lower.
+          BENCH_UI_BUDGET_MS: 100
