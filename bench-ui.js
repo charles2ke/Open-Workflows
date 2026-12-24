@@ -59,7 +59,8 @@ function workflow(count) {
 const PAGE_HELPERS = () => {
   window.__time = async action => {
     const start = performance.now();
-    action();
+    const result = action();
+    if (result?.then) await result;
     document.body.getBoundingClientRect();
     const work = performance.now() - start;
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -143,13 +144,20 @@ async function benchmarkSize(browser, origin, count) {
   }
   check(await nodes() === count, `expected ${count} steps after returning to the editor`);
 
-  for (let i = 0; i < repeat; i++) await time('Open live test', view => document.querySelector(`.tab[data-view="${view}"]`).click(), i % 2 ? 'editor' : 'test');
+  for (let i = 0; i < repeat; i++) {
+    await time('Open live test', async () => {
+      document.querySelector('.tab[data-view="test"]').click();
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    });
+    await page.evaluate(() => document.querySelector('.tab[data-view="editor"]').click());
+  }
   await page.evaluate(() => document.querySelector('.tab[data-view="test"]').click());
   for (let i = 0; i < repeat; i++) {
-    await time('Type in live test', character => {
+    await time('Type in live test', async character => {
       const input = document.querySelector('#test-input');
       input.value += character;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
     }, String.fromCharCode(97 + i % 26));
   }
   check(await page.evaluate(() => document.querySelectorAll('.test-step').length) === count, `expected ${count} steps in the live test`);
@@ -181,8 +189,9 @@ async function benchmarkSize(browser, origin, count) {
 (async () => {
   const port = await freePort();
   const server = await startServer(port);
-  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  let browser;
   try {
+    browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
     console.log(`Benchmarking the studio with ${sizes.join(', ')} steps, ${repeat} times per action${throttle > 1 ? `, CPU slowed down ${throttle}×` : ''} (Chromium ${browser.version()}, Node ${process.version})`);
     const rows = [];
     for (const count of sizes) rows.push(...await benchmarkSize(browser, `http://127.0.0.1:${port}/`, count));
@@ -195,8 +204,11 @@ async function benchmarkSize(browser, origin, count) {
     for (const failure of failures) console.error(`FAIL ${failure}`);
     if (failures.length) process.exitCode = 1;
   } finally {
-    await browser.close();
-    server.removeAllListeners('exit');
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.removeAllListeners('exit');
+      server.kill();
+    }
   }
 })().catch(error => { console.error(error.message); process.exit(1); });
