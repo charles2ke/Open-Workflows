@@ -159,3 +159,16 @@ test('findStep resolves names, numbers, ordinals and types', () => {
   assert.equal(NL2Flow.typeOf('send an email'), 'action');
   assert.equal(NL2Flow.typeOf('hello'), null);
 });
+
+test('adds memory steps and sets their key', () => {
+  const added = run('add a memory step called Remember digest after step 2');
+  assert.equal(added.ok, true);
+  const step = added.workflow.steps[2];
+  assert.equal(step.type, 'memory');
+  assert.equal(step.name, 'Remember digest');
+  assert.equal(step.config, NL2Flow.TEMPLATES.memory[2]);
+  assert.equal(run('add a step to remember the summary').workflow.steps[4].type, 'memory');
+  const updated = run('set the key of step 3 to Weekly digest', added.workflow);
+  assert.equal(updated.workflow.steps[2].config, 'Weekly digest');
+  assert.match(run('show the steps', added.workflow).message, /Remember digest \(Memory\)/);
+});

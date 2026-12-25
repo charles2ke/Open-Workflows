@@ -16,12 +16,14 @@
     agent: ['Summarize feedback', 'Create a concise summary of the feedback.', 'Summarize the key points.'],
     condition: ['Check feedback', 'Continue when the feedback contains text.', 'Continue if feedback is not empty'],
     action: ['Send notification', 'Prepare a notification.', 'Team'],
+    memory: ['Remember result', 'Save the output so the next run can see it.', 'Last result'],
   };
-  const LABELS = { trigger: 'Trigger', agent: 'AI agent', condition: 'Condition', action: 'Action' };
+  const LABELS = { trigger: 'Trigger', agent: 'AI agent', condition: 'Condition', action: 'Action', memory: 'Memory' };
   const TYPE_WORDS = [
     ['condition', /\b(conditions?|check\w*|filter\w*|if|branch\w*)\b/],
     ['action', /\b(notif\w*|notify|messages?|send\w*|e-?mail\w*|slack|actions?|output\w*|post\w*)\b/],
     ['trigger', /\b(triggers?|start\w*|receiv\w*|webhooks?)\b/],
+    ['memory', /\b(memory|memories|remember\w*|recall\w*)\b/],
     ['agent', /\b(summar\w*|agents?|ai|analy\w*|sentiment|classif\w*|translat\w*|extract\w*)\b/],
   ];
   const VERBS = [
@@ -31,7 +33,7 @@
     ['delete', /\b(delete|remove|drop)\b/],
   ];
   const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-  const FIELDS = /\b(name|title|description|configuration|config|instructions?|rule|destination|label|sample(?:\s+(?:feedback|input))?|prompt)\b/;
+  const FIELDS = /\b(name|title|description|configuration|config|instructions?|rule|destination|label|sample(?:\s+(?:feedback|input))?|prompt|(?:memory\s+)?key)\b/;
   const QUOTE = /"(\d+)"/;
 
   const list = value => (Array.isArray(value) ? value : []);
@@ -148,7 +150,7 @@
     const kindPhrase = rest.split(/\b(?:to|that|which)\b/i, 1)[0];
     const kindType = typeOf(kindPhrase);
     const type = kindType || typeOf(rest) || (name && typeOf(name));
-    if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition or notification.` };
+    if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition, notification or memory.` };
     let [defaultName, description, config] = TEMPLATES[type];
     if (type === 'action') {
       const connectors = [...rest.matchAll(/\b(?:to|for)\s+(?:the\s+)?/gi)];
