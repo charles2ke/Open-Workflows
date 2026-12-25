@@ -150,9 +150,10 @@
       const called = rest.match(/\b(?:called|named|titled)\s+(.+)$/i);
       if (called) { name = called[1].trim(); rest = rest.slice(0, called.index); }
     }
-    const kindPhrase = rest.split(/\b(?:to|that|which)\b/i, 1)[0];
+    const kindPhrase = rest.split(/\b(?:to|for|that|which)\b/i, 1)[0];
     const kindType = typeOf(kindPhrase);
-    const type = kindType || typeOf(rest) || (name && typeOf(name));
+    const intent = rest.match(/\b(?:memory|memories|remember\w*|recall\w*|actions?|notif\w*|messages?|send\w*|e-?mail\w*|slack|post\w*)\b/i);
+    const type = kindType || (intent && typeOf(intent[0])) || typeOf(rest) || (name && typeOf(name));
     if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition, notification or memory.` };
     let [defaultName, description, config] = TEMPLATES[type];
     if (type === 'action') {
@@ -243,12 +244,28 @@
       [, refText, value] = match;
       field = 'name';
     } else {
-      const lower = body.toLowerCase();
-      const fieldMatch = lower.match(FIELDS) || lower.match(KEY_FIELD);
-      const toMatch = fieldMatch && /\s+to\s+/i.exec(body.slice(fieldMatch.index + fieldMatch[0].length));
+      const separators = [...body.matchAll(/\s+to\s+/gi)];
+      const toMatch = separators.find(separator => {
+        const lower = body.toLowerCase();
+        const insideName = steps.some(step => {
+          const name = text(step.name).trim().toLowerCase();
+          if (!name || !containsWholeName(lower, name)) return false;
+          let start = lower.indexOf(name);
+          while (start !== -1) {
+            if (start <= separator.index && start + name.length >= separator.index + separator[0].length) return true;
+            start = lower.indexOf(name, start + 1);
+          }
+          return false;
+        });
+        if (insideName) return false;
+        const reference = body.slice(0, separator.index).toLowerCase();
+        return FIELDS.test(reference) || KEY_FIELD.test(reference);
+      });
+      const reference = toMatch && body.slice(0, toMatch.index).toLowerCase();
+      const fieldMatch = reference && (reference.match(FIELDS) || reference.match(KEY_FIELD));
       if (!fieldMatch || !toMatch) return { ok: false, error: 'Say what to change and the new value, for example “set the destination of step 4 to Sales team” or “change the name of step 2 to Triage”.' };
       field = fieldOf(fieldMatch[1]);
-      const toIndex = fieldMatch.index + fieldMatch[0].length + toMatch.index;
+      const toIndex = toMatch.index;
       refText = `${body.slice(0, fieldMatch.index)} ${body.slice(fieldMatch.index + fieldMatch[0].length, toIndex)}`.replace(/\b(?:of|for)\b|'s\b/gi, ' ');
       value = body.slice(toIndex + toMatch[0].length);
     }
