@@ -33,7 +33,10 @@
     ['delete', /\b(delete|remove|drop)\b/],
   ];
   const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-  const FIELDS = /\b(name|title|description|configuration|config|instructions?|rule|destination|label|sample(?:\s+(?:feedback|input))?|prompt|(?:memory\s+)?key)\b/;
+  const FIELDS = /\b(name|title|description|configuration|config|instructions?|rule|destination|label|sample(?:\s+(?:feedback|input))?|prompt)\b/;
+  // A Memory step's key. Matched only when no other field is named, so steps
+  // called, for example, “Key points” can still be edited.
+  const KEY_FIELD = /\b((?:memory\s+)?key)\b/;
   const QUOTE = /"(\d+)"/;
 
   const list = value => (Array.isArray(value) ? value : []);
@@ -241,7 +244,7 @@
       field = 'name';
     } else {
       const lower = body.toLowerCase();
-      const fieldMatch = lower.match(FIELDS);
+      const fieldMatch = lower.match(FIELDS) || lower.match(KEY_FIELD);
       const toMatch = fieldMatch && /\s+to\s+/i.exec(body.slice(fieldMatch.index + fieldMatch[0].length));
       if (!fieldMatch || !toMatch) return { ok: false, error: 'Say what to change and the new value, for example “set the destination of step 4 to Sales team” or “change the name of step 2 to Triage”.' };
       field = fieldOf(fieldMatch[1]);

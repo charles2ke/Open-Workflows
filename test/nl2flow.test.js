@@ -170,5 +170,9 @@ test('adds memory steps and sets their key', () => {
   assert.equal(run('add a step to remember the summary').workflow.steps[4].type, 'memory');
   const updated = run('set the key of step 3 to Weekly digest', added.workflow);
   assert.equal(updated.workflow.steps[2].config, 'Weekly digest');
+  assert.equal(run('set the memory key of step 3 to Daily', added.workflow).workflow.steps[2].config, 'Daily');
   assert.match(run('show the steps', added.workflow).message, /Remember digest \(Memory\)/);
+  const keyPoints = { name: '', steps: [{ id: 'k', type: 'agent', name: 'Key points', description: '', config: '' }] };
+  assert.equal(run('change the Key points description to hello', keyPoints).workflow.steps[0].description, 'hello');
+  assert.equal(run('set Key points instructions to hi', keyPoints).workflow.steps[0].config, 'hi');
 });
