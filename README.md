@@ -13,11 +13,14 @@ flowchart TB
     page["index.html + styles.css"]
     app["app.js<br/>UI, canvas, assistant"]
     versions["versions.js<br/>WorkflowVersions"]
+    memory["memory.js<br/>WorkflowMemory"]
     runner["runner.js<br/>WorkflowRunner"]
     nl2flow["nl2flow.js<br/>WorkflowNL2Flow"]
-    storage[("localStorage<br/>workflows, versions,<br/>runs, theme")]
+    storage[("localStorage<br/>workflows, versions,<br/>runs, memory, theme")]
     page --> app
     app --> versions
+    app --> memory
+    runner --> memory
     app --> runner
     app --> nl2flow
     app <--> storage
@@ -39,9 +42,9 @@ flowchart TB
 ```
 
 Open Workflows is a static web app. The browser loads `index.html`,
-`styles.css` and four scripts: `versions.js` (version management),
-`runner.js` (run and debug logic) and `nl2flow.js` (natural-language
-instructions) are plain modules with no UI, and `app.js` uses them to draw the studio. Everything a visitor creates is kept in their
+`styles.css` and five scripts: `versions.js` (version management),
+`memory.js` (workflow memory), `runner.js` (run and debug logic) and
+`nl2flow.js` (natural-language instructions) are plain modules with no UI, and `app.js` uses them to draw the studio. Everything a visitor creates is kept in their
 browser's local storage; no workflow data is sent to a server. The page files
 are served either by GitHub Pages or by `server.js`, which keeps them in memory
 and adds health, readiness and metrics endpoints. Locally you open
@@ -62,7 +65,7 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 ## Server
 
 `server.js` has no dependencies. It serves only `index.html`, `styles.css`,
-`app.js`, `versions.js`, `runner.js` and `nl2flow.js`; every other path returns 404.
+`app.js`, `versions.js`, `memory.js`, `runner.js` and `nl2flow.js`; every other path returns 404.
 
 - **From memory:** it reads the files once at startup and keeps identity, gzip
   and Brotli versions in memory. Clients that send `Accept-Encoding` get the
@@ -182,7 +185,7 @@ npm run bench
 ```
 
 The script starts `server.js` on a free port and requests `/`, `/styles.css`,
-`/app.js`, `/versions.js`, `/runner.js` and `/nl2flow.js` 500 times each, with 10 requests in flight at a time. For each
+`/app.js`, `/versions.js`, `/memory.js`, `/runner.js` and `/nl2flow.js` 500 times each, with 10 requests in flight at a time. For each
 path it prints the number of successful responses, latency percentiles
 (p50/p95/p99/max) and requests per second. A request succeeds only if it returns
 status 200 with a non-empty body. If any request fails, the script exits with a
@@ -261,7 +264,7 @@ changed: their time still grows with the number of steps.
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
-`index.html`, `styles.css`, `app.js`, `versions.js`, `runner.js` and `nl2flow.js` to
+`index.html`, `styles.css`, `app.js`, `versions.js`, `memory.js`, `runner.js` and `nl2flow.js` to
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
@@ -285,7 +288,7 @@ and monitoring metrics, or use Evaluations to check its basic structure.
 
 | Add a step | NL2Flow assistant |
 | --- | --- |
-| ![Add a step dialog with trigger, agent, condition and action choices](docs/screenshots/add-step.png) | ![NL2Flow assistant after adding a notification step from an instruction](docs/screenshots/assistant.png) |
+| ![Add a step dialog with trigger, agent, condition, action and memory choices](docs/screenshots/add-step.png) | ![NL2Flow assistant after adding a notification step from an instruction](docs/screenshots/assistant.png) |
 
 ### Natural language to flows (NL2Flow)
 
@@ -295,9 +298,9 @@ did, or why it could not, under the box:
 
 | Operation | Examples |
 | --- | --- |
-| Create | “add a condition”, “add a notification to Sales after step 2”, “insert a summary at the start”, “add a condition called "Has text" before the action”, “create a trigger, a summary and a check, then a notification to Support” |
+| Create | “add a condition”, “add a notification to Sales after step 2”, “insert a summary at the start”, “add a condition called "Has text" before the action”, “create a trigger, a summary and a check, then a notification to Support”, “add a memory step after step 2” |
 | Read | “show the steps”, “what does step 2 do?”, “select the condition” |
-| Update | “rename step 2 to Triage”, “rename the workflow to Daily digest”, “set the destination of step 4 to Sales team”, “change the instructions of the summary to translate to French”, “move the condition up”, “move step 4 after step 1” |
+| Update | “rename step 2 to Triage”, “rename the workflow to Daily digest”, “set the destination of step 4 to Sales team”, “set the key of step 3 to Weekly digest”, “change the instructions of the summary to translate to French”, “move the condition up”, “move step 4 after step 1” |
 | Delete | “delete the last step”, “remove step 3”, “delete the second condition” |
 
 Steps are found by name, number (“step 2”, “2nd”), position (“first”, “last”)
@@ -373,7 +376,8 @@ workflow runs again and shows what each step produced, whether a condition
 passed or stopped the run, which steps were skipped, and the final output.
 **Use sample feedback** puts the trigger's sample back. Live tests use the same
 local preview logic as **Run workflow** but are not added to run history or
-monitoring, and the test input is not saved. The run logic lives in `runner.js`
+monitoring, do not change [workflow memory](#workflow-memory), and the test
+input is not saved. The run logic lives in `runner.js`
 and is covered by `test/runner.test.js`.
 
 ![Live test showing each step's output for the sample feedback](docs/screenshots/live-test.png)
@@ -429,6 +433,33 @@ that embeds the canvas. If a browser blocks storage in embedded frames, the
 canvas still works but changes are lost when the page is closed.
 
 ![Workflow canvas embedded in another page](docs/screenshots/embedded.png)
+
+### Workflow memory
+
+A workflow can remember values from one run to the next, for example the last
+summary it produced:
+
+- **Memory steps.** Add a **Memory** step (with **Add a step**, or tell the
+  assistant “add a memory step after step 2”) and set its **Memory key**, such
+  as `Last summary`. When you select **Run workflow**, the step saves the output
+  of the step before it under that key, replacing the value saved before, and
+  passes the output on unchanged. Its result shows the value that was saved
+  before, or `(none)` the first time. Keys are matched without regard to case.
+- **Live test and debugging** show what a Memory step would save and the value
+  saved before, but do not change memory, so you can test freely.
+- **Manage memory** in the **Memory** tab: see each key, its value and when it
+  was last updated; save a value yourself (a new key, or **Edit** an existing
+  one); **Delete** a key; or **Clear memory** to remove everything.
+- **Limits.** Memory keeps up to 50 keys of up to 40 characters, with values of
+  up to 1,000 characters; longer values are shortened. When memory is full,
+  saving a new key removes the key that was updated longest ago.
+
+Memory is saved with the workflow in this browser, is not part of saved
+versions (restoring a version does not change it) and is cleared when you
+reset the demo. The memory logic lives in `memory.js` and is covered by
+`test/memory.test.js`; Memory steps are run by `runner.js`.
+
+![Memory tab listing remembered values](docs/screenshots/memory.png)
 
 ### Version history
 

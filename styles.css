@@ -103,6 +103,7 @@ h1{font-size:34px;letter-spacing:-1.2px;font-weight:700;line-height:1.1;backgrou
 .node-icon.agent{background:var(--agent-soft);color:var(--accent)}
 .node-icon.condition{background:var(--warning-soft);color:var(--warning)}
 .node-icon.action{background:var(--info-soft);color:var(--info)}
+.node-icon.memory{background:color-mix(in srgb,var(--cyan) 14%,transparent);color:var(--cyan)}
 .node-copy{flex:1;min-width:0}
 .node-copy small{display:block;font-size:9.5px;letter-spacing:1px;font-weight:700;color:var(--muted);margin-bottom:4px}
 .node-copy strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -220,6 +221,15 @@ dialog::backdrop{background:#05060cb3;backdrop-filter:blur(6px);-webkit-backdrop
 .version-form input{flex:1;min-width:0;border:1px solid var(--border-strong);border-radius:10px;padding:9px 11px;color:var(--text);background:var(--input-bg);font-size:12px}
 .version-form input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);outline:0}
 .version-row{align-items:flex-start}
+.memory-form{display:flex;gap:8px;margin-top:18px}
+.memory-form input,.memory-form textarea{flex:1;min-width:0;border:1px solid var(--border-strong);border-radius:10px;padding:9px 11px;color:var(--text);background:var(--input-bg);font-size:12px}
+.memory-form input:first-child{flex:0 1 200px}
+.memory-form textarea{resize:vertical}
+.memory-form input:focus,.memory-form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);outline:0}
+.memory-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 8px;font-size:12px;color:var(--muted)}
+.memory-row{align-items:flex-start}
+.list-row .memory-value{color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:560px){.memory-form,.memory-row{flex-direction:column;align-items:stretch}.memory-form input:first-child{flex:1}}
 #modal-content .version-row .version-note{color:var(--text-2)}
 .version-row details{margin-top:6px;font-size:12px;color:var(--muted)}
 .version-row summary{cursor:pointer;color:var(--accent)}
@@ -243,5 +253,5 @@ dialog:has(.version-form){width:min(600px,calc(100% - 32px))}
 .embed .editor-layout{display:block;min-height:100vh;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .embed .canvas{min-height:100vh}
 .embed .canvas-controls{position:fixed}
-@media(pointer:coarse){.field input,.field textarea,.field select,.assistant-content input,.version-form input,.embed-code{font-size:16px}}
+@media(pointer:coarse){.field input,.field textarea,.field select,.assistant-content input,.version-form input,.memory-form input,.memory-form textarea,.embed-code{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}

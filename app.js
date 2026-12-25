@@ -9,17 +9,20 @@ const defaults = {
   ],
   versions: [],
   runs: [],
+  memory: [],
 };
 const types = {
   trigger: { label: 'TRIGGER', icon: 'ϟ', detail: 'Starting point', field: 'Sample feedback' },
   agent: { label: 'AI AGENT', icon: '✦', detail: 'Process information', field: 'Instructions' },
   condition: { label: 'CONDITION', icon: '⑂', detail: 'Decision point', field: 'Rule' },
   action: { label: 'ACTION', icon: '➤', detail: 'Output', field: 'Destination label' },
+  memory: { label: 'MEMORY', icon: '◈', detail: 'Remember between runs', field: 'Memory key' },
 };
 const copy = value => JSON.parse(JSON.stringify(value));
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const Versions = window.WorkflowVersions;
 const Runner = window.WorkflowRunner;
+const Memory = window.WorkflowMemory;
 const NL2Flow = window.WorkflowNL2Flow;
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 // Versions are kept under their own key and written only when they change, so
@@ -51,6 +54,7 @@ state.name = String(state.name ?? '');
 state.steps = cleanSteps(state.steps);
 state.runs = state.runs.filter(isObject);
 state.versions = state.versions.filter(version => isObject(version) && Array.isArray(version.steps)).map(version => ({ ...version, steps: cleanSteps(version.steps) }));
+state.memory = Memory.cleanMemory(state.memory);
 let selectedId = state.steps[1]?.id || state.steps[0]?.id;
 let currentView = 'editor';
 let zoom = 100;
@@ -126,6 +130,7 @@ function render(focusId) {
   $('#workflow-title').textContent = state.name;
   $('#breadcrumb-name').textContent = state.name;
   $('#run-count').textContent = state.runs.length;
+  $('#memory-count').textContent = state.memory.length;
   document.querySelectorAll('.view').forEach(element => element.classList.add('hidden'));
   $(`#${currentView}-view`).classList.remove('hidden');
   document.querySelectorAll('[data-view]').forEach(element => {
@@ -138,6 +143,7 @@ function render(focusId) {
   if (currentView === 'evaluation') renderEvaluation();
   if (currentView === 'monitor') renderMonitor();
   if (currentView === 'test') renderTest();
+  if (currentView === 'memory') renderMemory(focusId);
 }
 // The canvas keeps one button and one connector per step and only adds,
 // removes, moves or updates the ones that changed, instead of rebuilding every
@@ -221,7 +227,7 @@ function renderEditor(focusId) {
     <label class="field"><span>Step name</span><input id="step-name" value="${escapeHTML(step.name)}" maxlength="80"></label>
     <label class="field"><span>Description</span><textarea id="step-description">${escapeHTML(step.description)}</textarea></label>
     <div class="detail-divider"></div>
-    <label class="field"><span>${type.field}</span><textarea id="step-config">${escapeHTML(step.config)}</textarea><div class="field-hint">${step.type === 'condition' ? 'This local preview checks whether feedback is non-empty.' : step.type === 'agent' ? 'Instructions are saved with the step. The local preview uses a simple text summary, not an AI model.' : step.type === 'action' ? 'The local preview prepares an output; it does not send a message.' : 'This text is used as input when you run the local preview.'}</div></label>
+    <label class="field"><span>${type.field}</span><textarea id="step-config">${escapeHTML(step.config)}</textarea><div class="field-hint">${step.type === 'condition' ? 'This local preview checks whether feedback is non-empty.' : step.type === 'agent' ? 'Instructions are saved with the step. The local preview uses a simple text summary, not an AI model.' : step.type === 'action' ? 'The local preview prepares an output; it does not send a message.' : step.type === 'memory' ? 'Run workflow saves the output of the previous step under this key, replacing the value saved before, and passes it on unchanged. Live test only shows the saved value. Manage saved values in the Memory tab.' : 'This text is used as input when you run the local preview.'}</div></label>
     <div class="detail-divider"></div><div class="detail-bottom"><button class="button secondary" id="move-up" data-focus-id="move-up" ${index === 0 ? 'disabled' : ''}>↑ Move up</button><button class="button secondary" id="move-down" data-focus-id="move-down" ${index === state.steps.length - 1 ? 'disabled' : ''}>↓ Move down</button><button class="button secondary" id="delete-step" data-focus-id="delete-step">Delete</button></div>`;
   ['name', 'description', 'config'].forEach(field => $(`#step-${field}`).addEventListener('input', event => {
     step[field] = event.target.value;
@@ -283,9 +289,33 @@ function renderMonitor() {
   const rate = state.runs.length ? `${Math.round(completed / state.runs.length * 100)}%` : '—';
   $('#monitor-view').innerHTML = `<div class="panel"><h2>Monitoring dashboard</h2><p>A snapshot of workflow previews in this browser.</p><div class="metrics"><div class="metric"><small>Total runs</small><strong>${state.runs.length}</strong></div><div class="metric"><small>Completed runs</small><strong>${completed}</strong></div><div class="metric"><small>Completion rate</small><strong>${rate}</strong></div></div><h3>Recent activity</h3><div class="list">${state.runs.length ? state.runs.slice(0, 5).map(run => `<div class="list-row"><div><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at))}</p></div><span class="badge">${escapeHTML(run.status)}</span></div>`).join('') : '<div class="empty">Your activity will appear here after your first run.</div>'}</div></div>`;
 }
+function renderMemory(focusId) {
+  const count = state.memory.length;
+  const rows = state.memory.map(entry => `<div class="list-row memory-row"><div><strong>${escapeHTML(entry.key)}</strong><p class="memory-value">${escapeHTML(entry.value || '(empty)')}</p><p>Updated ${escapeHTML(date(entry.at))}</p></div><div class="version-actions"><button class="button secondary" data-edit-memory="${escapeHTML(entry.key)}" aria-label="Edit ${escapeHTML(entry.key)}">Edit</button><button class="button secondary" data-forget-memory="${escapeHTML(entry.key)}" aria-label="Delete ${escapeHTML(entry.key)}">Delete</button></div></div>`).join('');
+  $('#memory-view').innerHTML = `<div class="panel"><h2>Memory</h2><p>Values this workflow remembers between runs. When you run the workflow, each Memory step saves the output of the step before it under its key. Live test shows saved values but does not change them. Memory is stored in this browser and keeps up to ${Memory.MAX_ENTRIES} keys; when it is full, the key updated longest ago is removed.</p><form class="memory-form" id="memory-form"><input id="memory-key" maxlength="${Memory.MAX_KEY_LENGTH}" aria-label="Memory key" placeholder="Key" required><textarea id="memory-value" maxlength="${Memory.MAX_VALUE_LENGTH}" aria-label="Value" placeholder="Value" rows="2"></textarea><button class="button primary" type="submit" data-focus-id="memory-save">Save</button></form><div class="memory-summary"><span id="memory-usage">${count} of ${Memory.MAX_ENTRIES} keys used</span><button class="button secondary" id="memory-clear" data-focus-id="memory-clear" ${count ? '' : 'disabled'}>Clear memory</button></div><div class="list">${rows || '<div class="empty">Nothing remembered yet. Add a Memory step and run the workflow, or save a value above.</div>'}</div></div>`;
+  $('#memory-form').onsubmit = event => {
+    event.preventDefault();
+    const key = Memory.normalizeKey($('#memory-key').value);
+    if (!key) { toast('Enter a key to save'); $('#memory-key').focus(); return; }
+    state.memory = Memory.remember(state.memory, key, $('#memory-value').value);
+    const saved = save();
+    render('memory-key');
+    toast(saved ? `Saved “${key}” to memory` : 'Changes not saved. Check browser storage.');
+  };
+  $('#memory-clear').onclick = () => {
+    if (!confirm(`Clear all ${count} remembered values? This cannot be undone.`)) return;
+    state.memory = [];
+    const saved = save();
+    render();
+    $('#memory-key').focus();
+    toast(saved ? 'Memory cleared' : 'Changes not saved. Check browser storage.');
+  };
+  if (focusId) $(`#${focusId}`)?.focus();
+}
 function runWorkflow() {
-  const result = Runner.runSteps(state.steps);
+  const result = Runner.runSteps(state.steps, undefined, { memory: state.memory });
   if (result.error) { toast(result.error); return; }
+  state.memory = result.memory;
   state.runs.unshift({ id: id(), name: state.name, at: new Date().toISOString(), status: result.status, steps: result.steps, output: result.output });
   state.runs = state.runs.slice(0, 100);
   const saved = save();
@@ -296,7 +326,7 @@ const sampleInput = () => (state.steps[0]?.type === 'trigger' ? state.steps[0].c
 function renderTestResult() {
   cancelAnimationFrame(testFrame);
   const debugging = debugLimit !== null;
-  const result = Runner.runSteps(state.steps, testInput ?? sampleInput(), debugging ? { limit: debugLimit } : {});
+  const result = Runner.runSteps(state.steps, testInput ?? sampleInput(), debugging ? { limit: debugLimit, memory: state.memory } : { memory: state.memory });
   debugResult = result;
   const paused = result.status === 'Paused';
   const focusedBreakpoint = document.activeElement?.dataset?.breakpoint;
@@ -321,7 +351,7 @@ function startDebugging() {
 let testFrame;
 function renderTest() {
   const usesSample = testInput === null;
-  $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div class="debug-toolbar" role="toolbar" aria-label="Debugger"><strong>Debugger</strong><button class="button primary" id="debug-start">▷ Start debugging</button><button class="button secondary" id="debug-step">↓ Step</button><button class="button secondary" id="debug-continue">▷ Continue</button><button class="button secondary" id="debug-restart">↻ Restart</button><button class="button secondary" id="debug-stop">■ Stop debugging</button><span class="debug-hint">Click the circle next to a step to set a breakpoint. Debugging pauses at the first breakpoint, or before the first step if none are set.</span></div><div id="test-result" aria-live="polite"></div></div>`;
+  $('#test-view').innerHTML = `<div class="panel"><h2>Live test</h2><p>Try your workflow with different input. Results update as you type and are not added to run history or saved to memory.</p><label class="field test-input"><span>Test input</span><textarea id="test-input" placeholder="Enter feedback to test with...">${escapeHTML(testInput ?? sampleInput())}</textarea></label><div class="test-actions"><button class="button secondary" id="test-reset" ${usesSample ? 'disabled' : ''}>Use sample feedback</button></div><div class="debug-toolbar" role="toolbar" aria-label="Debugger"><strong>Debugger</strong><button class="button primary" id="debug-start">▷ Start debugging</button><button class="button secondary" id="debug-step">↓ Step</button><button class="button secondary" id="debug-continue">▷ Continue</button><button class="button secondary" id="debug-restart">↻ Restart</button><button class="button secondary" id="debug-stop">■ Stop debugging</button><span class="debug-hint">Click the circle next to a step to set a breakpoint. Debugging pauses at the first breakpoint, or before the first step if none are set.</span></div><div id="test-result" aria-live="polite"></div></div>`;
   $('#test-input').addEventListener('input', event => {
     testInput = event.target.value;
     $('#test-reset').disabled = false;
@@ -355,10 +385,24 @@ document.addEventListener('click', event => {
   const node = event.target.closest('[data-step]');
   if (node) { selectedId = node.dataset.step; renderEditor(); return; }
   if (event.target.closest('#add-step')) {
-    openModal('Add a step', '<p>Choose the kind of step to add to your workflow.</p><div class="list"><button class="button secondary" data-add="trigger">ϟ &nbsp; Trigger</button> <button class="button secondary" data-add="agent">✦ &nbsp; Agent</button> <button class="button secondary" data-add="condition">⑂ &nbsp; Condition</button> <button class="button secondary" data-add="action">➤ &nbsp; Action</button></div>');
+    openModal('Add a step', '<p>Choose the kind of step to add to your workflow.</p><div class="list"><button class="button secondary" data-add="trigger">ϟ &nbsp; Trigger</button> <button class="button secondary" data-add="agent">✦ &nbsp; Agent</button> <button class="button secondary" data-add="condition">⑂ &nbsp; Condition</button> <button class="button secondary" data-add="action">➤ &nbsp; Action</button> <button class="button secondary" data-add="memory">◈ &nbsp; Memory</button></div>');
   }
   const add = event.target.closest('[data-add]');
   if (add) { $('#modal').close(); addStep(add.dataset.add); }
+  const editMemory = event.target.closest('[data-edit-memory]');
+  if (editMemory) {
+    const entry = Memory.recall(state.memory, editMemory.dataset.editMemory);
+    if (entry) { $('#memory-key').value = entry.key; $('#memory-value').value = entry.value; $('#memory-value').focus(); }
+  }
+  const forgetMemory = event.target.closest('[data-forget-memory]');
+  if (forgetMemory) {
+    const key = forgetMemory.dataset.forgetMemory;
+    state.memory = Memory.forget(state.memory, key);
+    const saved = save();
+    render();
+    $('#memory-key').focus();
+    toast(saved ? `Deleted “${key}” from memory` : 'Changes not saved. Check browser storage.');
+  }
   const restore = event.target.closest('[data-restore]');
   if (restore) {
     const version = Versions.findVersion(state.versions, restore.dataset.restore);
@@ -450,14 +494,14 @@ $('#zoom-in').onclick = () => changeZoom(zoom + 10);
 $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
 $('#reset-button').onclick = () => {
-  if (confirm('Reset the demo? This removes your local workflow, versions, and run history.')) {
+  if (confirm('Reset the demo? This removes your local workflow, versions, run history and memory.')) {
     state = copy(defaults); selectedId = 'summarize'; evaluation = null; testInput = null; breakpoints = new Set(); debugLimit = null;
     const saved = save();
     render('step-summarize');
     toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');
   }
 };
-$('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or describe a change to the assistant: it can add steps (“add a condition after step 1”), show them (“show the steps”), update them (“rename step 2 to Triage”, “move the condition up”) and delete them (“delete the last step”). Run workflow creates a local preview; it does not call an AI model or send messages. Save versions and view your run history in this browser.</p>');
+$('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or describe a change to the assistant: it can add steps (“add a condition after step 1”), show them (“show the steps”), update them (“rename step 2 to Triage”, “move the condition up”) and delete them (“delete the last step”). Run workflow creates a local preview; it does not call an AI model or send messages. Memory steps remember a value between runs; view, edit and clear it in the Memory tab. Save versions and view your run history in this browser.</p>');
 $('#embed-button').onclick = () => {
   const code = `<iframe src="${location.origin}${location.pathname}?embed" title="Open Workflows canvas" width="100%" height="640" style="border:0;max-width:100%"></iframe>`;
   openModal('Embed the workflow canvas', `<p>Paste this code into any web page to show only the workflow canvas, where visitors can view the steps, add steps and zoom. It works in desktop, tablet and mobile browsers. Add <code>&amp;theme=light</code> or <code>&amp;theme=dark</code> to the address to choose a theme. Workflows changed in an embedded canvas are saved in the visitor's browser; most current browsers keep them separate for each site that embeds it.</p><textarea class="embed-code" id="embed-code" readonly aria-label="Embed code">${escapeHTML(code)}</textarea><div class="embed-actions"><button class="button primary" id="copy-embed">Copy code</button></div><p id="embed-status" role="status" aria-live="polite"></p>`);

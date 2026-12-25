@@ -39,7 +39,7 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 
 test('serves each page file with its content type and security headers', () => withServer(async port => {
-  for (const [pathname, file, type] of [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'], ['/versions.js', 'versions.js', 'text/javascript'], ['/runner.js', 'runner.js', 'text/javascript'], ['/nl2flow.js', 'nl2flow.js', 'text/javascript']]) {
+  for (const [pathname, file, type] of [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'], ['/versions.js', 'versions.js', 'text/javascript'], ['/memory.js', 'memory.js', 'text/javascript'], ['/runner.js', 'runner.js', 'text/javascript'], ['/nl2flow.js', 'nl2flow.js', 'text/javascript']]) {
     const response = await request(port, { path: pathname });
     assert.equal(response.status, 200);
     assert.match(response.headers['content-type'], new RegExp(`^${type}`));

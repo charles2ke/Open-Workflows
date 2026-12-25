@@ -100,3 +100,31 @@ test('finds where to pause for the next breakpoint', () => {
   assert.equal(Runner.nextPause(workflow, -1, ['missing']), 4);
   assert.equal(Runner.nextPause(undefined, -1, ['t']), 0);
 });
+
+test('memory steps save the output under their key and pass it on unchanged', () => {
+  const workflow = [...steps().slice(0, 2), { id: 'm', type: 'memory', name: 'Remember', config: ' Last summary ' }, steps()[3]];
+  const memory = [{ key: 'last summary', value: 'Old', at: 'x' }];
+  const result = Runner.runSteps(workflow, 'It works', { memory, at: 'now' });
+  assert.equal(result.status, 'Completed');
+  assert.equal(result.output, 'Team: Summary: It works (sentiment: neutral)');
+  assert.equal(result.trace[2].output, 'Saved to memory as “Last summary”. Previous value: Old');
+  assert.equal(result.trace[3].input, 'Summary: It works (sentiment: neutral)');
+  assert.deepEqual(result.memory, [{ key: 'Last summary', value: 'Summary: It works (sentiment: neutral)', at: 'now' }]);
+  assert.deepEqual(memory, [{ key: 'last summary', value: 'Old', at: 'x' }]);
+
+  const first = Runner.runSteps(workflow, 'It works');
+  assert.equal(first.trace[2].output, 'Saved to memory as “Last summary”. Previous value: (none)');
+  assert.equal(first.memory.length, 1);
+});
+
+test('memory steps do not save without a key, when skipped or before a pause', () => {
+  const memoryStep = config => ({ id: 'm', type: 'memory', name: 'Remember', config });
+  const noKey = Runner.runSteps([steps()[0], memoryStep('  ')], 'Hi');
+  assert.equal(noKey.trace[1].output, 'No memory key set; nothing was saved.');
+  assert.deepEqual(noKey.memory, []);
+  const workflow = [...steps().slice(0, 3), memoryStep('key')];
+  assert.deepEqual(Runner.runSteps(workflow, '  ').memory, []);
+  assert.deepEqual(Runner.runSteps(workflow, 'Hi', { limit: 3 }).memory, []);
+  assert.equal(Runner.runSteps(workflow, 'Hi', { limit: 4 }).memory.length, 1);
+  assert.deepEqual(Runner.runSteps([], 'Hi', { memory: [{ key: 'a', value: '', at: '' }] }).memory, [{ key: 'a', value: '', at: '' }]);
+});

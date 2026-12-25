@@ -159,3 +159,32 @@ test('findStep resolves names, numbers, ordinals and types', () => {
   assert.equal(NL2Flow.typeOf('send an email'), 'action');
   assert.equal(NL2Flow.typeOf('hello'), null);
 });
+
+test('adds memory steps and sets their key', () => {
+  const added = run('add a memory step called Remember digest after step 2');
+  assert.equal(added.ok, true);
+  const step = added.workflow.steps[2];
+  assert.equal(step.type, 'memory');
+  assert.equal(step.name, 'Remember digest');
+  assert.equal(step.config, NL2Flow.TEMPLATES.memory[2]);
+  assert.equal(run('add a step to remember the summary').workflow.steps[4].type, 'memory');
+  for (const prompt of ['add a memory step for the output', 'add a step to remember the output', 'add a step to recall the output']) {
+    assert.equal(run(prompt).workflow.steps.at(-1).type, 'memory', prompt);
+  }
+  for (const prompt of ['add an action to remember the output', 'add a step to send memory to the team']) {
+    assert.equal(run(prompt).workflow.steps.at(-1).type, 'action', prompt);
+  }
+  const updated = run('set the key of step 3 to Weekly digest', added.workflow);
+  assert.equal(updated.workflow.steps[2].config, 'Weekly digest');
+  assert.equal(run('set the memory key of step 3 to Daily', added.workflow).workflow.steps[2].config, 'Daily');
+  for (const value of ['Last prompt', 'Last description', 'Last instructions', 'prompt to use']) {
+    assert.equal(run(`set the memory key of step 3 to ${value}`, added.workflow).workflow.steps[2].config, value);
+  }
+  assert.match(run('show the steps', added.workflow).message, /Remember digest \(Memory\)/);
+  const keyPoints = { name: '', steps: [{ id: 'k', type: 'agent', name: 'Key points', description: '', config: '' }] };
+  assert.equal(run('change the Key points description to hello', keyPoints).workflow.steps[0].description, 'hello');
+  assert.equal(run('set Key points instructions to hi', keyPoints).workflow.steps[0].config, 'hi');
+  const keyToSuccess = { name: '', steps: [{ id: 'k', type: 'agent', name: 'Key to success', description: '', config: '' }] };
+  assert.equal(run('set Key to success instructions to hi', keyToSuccess).workflow.steps[0].config, 'hi');
+  assert.equal(run('set the name of Send to team to Alert').workflow.steps[3].name, 'Alert');
+});

@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 
 const requests = Number(process.env.BENCH_REQUESTS) || 500;
 const concurrency = Number(process.env.BENCH_CONCURRENCY) || 10;
-const paths = ['/', '/styles.css', '/app.js', '/versions.js', '/runner.js', '/nl2flow.js'];
+const paths = ['/', '/styles.css', '/app.js', '/versions.js', '/memory.js', '/runner.js', '/nl2flow.js'];
 
 const freePort = () => new Promise((resolve, reject) => {
   const server = net.createServer().listen(0, () => {

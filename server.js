@@ -11,6 +11,7 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/versions.js': ['versions.js', 'text/javascript; charset=utf-8'],
+  '/memory.js': ['memory.js', 'text/javascript; charset=utf-8'],
   '/runner.js': ['runner.js', 'text/javascript; charset=utf-8'],
   '/nl2flow.js': ['nl2flow.js', 'text/javascript; charset=utf-8'],
 };
