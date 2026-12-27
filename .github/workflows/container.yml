@@ -23,14 +23,14 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/open-workflows
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build image
         run: |
           IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           # Docker Hub often rate-limits shared runners (429 Too Many Requests),
           # so pull the official image through Google's Docker Hub mirror.
-          docker build --build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine -t "$IMAGE:$GITHUB_SHA" .
+          docker build --build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine -t "$IMAGE:$GITHUB_SHA" .
       - name: Smoke test image
         run: |
           docker run -d --name open-workflows -p 3000:3000 --read-only --cap-drop ALL --security-opt no-new-privileges "$IMAGE:$GITHUB_SHA"

@@ -54,7 +54,7 @@ containers or on Kubernetes behind a load balancer (see
 
 ## Run locally
 
-Requires Node.js 18 or newer. From the repository directory, run:
+Requires Node.js 22 or newer. From the repository directory, run:
 
 ```sh
 npm start
@@ -120,14 +120,14 @@ docker run --rm -p 3000:3000 --read-only --cap-drop ALL open-workflows
 ```
 
 The [`Dockerfile`](Dockerfile) copies only the page files, `server.js` and
-`package.json` into the official `node:24-alpine` image, runs as the
+`package.json` into the official `node:26-alpine` image, runs as the
 unprivileged `node` user and checks `/readyz` with a Docker `HEALTHCHECK`. The
 server writes nothing to disk, so the container works with a read-only file
 system. The [Container](.github/workflows/container.yml) workflow builds the
 image and smoke-tests it (health check, page, metrics and a clean stop) for
 every pull request. Docker Hub often rate-limits shared CI runners, so the
 workflow builds from the same official image through Google's mirror
-(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine`); you can pass
+(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine`); you can pass
 that build argument locally too. On every push to `main` it also publishes the image to
 `ghcr.io/charles2ke/open-workflows`, tagged with the commit SHA and `latest`.
 
@@ -172,9 +172,28 @@ npm test
 ```
 
 Uses Node's built-in test runner. The [CI](.github/workflows/ci.yml) workflow
-runs the tests and the benchmark on Node.js 18, 20, 22 and 24, and the
-[UI benchmark](#ui-benchmark) on Node.js 24, for every pull request and every
+runs the tests and the benchmark on Node.js 22, 24 and 26, and the
+[UI benchmark](#ui-benchmark) on Node.js 26, for every pull request and every
 push to `main`.
+
+## Production readiness
+
+| Checklist item | Status |
+| --- | --- |
+| Dependencies current and vulnerabilities resolved | N/A for application packages: there are no npm dependencies. GitHub Actions and future npm dependencies are monitored by Dependabot; CodeQL scanning runs on pull requests. |
+| Dependency versions pinned/locked | N/A for npm: no application packages are installed or required at runtime, so there is no lockfile. CI actions are pinned to immutable commit SHAs, Node.js LTS versions are explicit, and Playwright is pinned in the UI benchmark install command; Dependabot checks for updates. |
+| CI build, lint and tests on pull requests | Done: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No separate linter is configured or needed for this dependency-free project. |
+| Core-path coverage; no failing or skipped tests | Done: built-in Node tests cover the workflow logic, persistence/version helpers, HTTP behavior and shutdown. CI fails on test failures; no tests are intentionally skipped. |
+| Secrets management | N/A for application secrets: the app has no credentials or external service integrations. Publishing uses GitHub's `GITHUB_TOKEN` secret. |
+| Authentication, authorization and input validation | N/A for user auth: this static prototype has no accounts, server-side user data or workflow execution endpoint. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
+| Dependency and code scanning | Done: Dependabot checks GitHub Actions and npm manifests; CodeQL scanning is enabled for pull requests. |
+| Observability | Done: `/healthz`, `/readyz`, and `/metrics` provide health, readiness and Prometheus metrics; the server logs request and worker errors to standard error. |
+| Configuration and environments | Done: supported server environment variables and deployment settings are documented above. The stateless app has no separate environment-specific data or configuration. |
+| Setup, architecture, deployment, contribution, license and security docs | Done: see this README, [CONTRIBUTING.md](CONTRIBUTING.md), [LICENSE](LICENSE), and [SECURITY.md](SECURITY.md). |
+| Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by immutable image commit SHA instead of `latest`. |
+| Bit-for-bit reproducible builds | N/A: the app has no compiled artifacts; container builds intentionally track patched upstream Node images and GitHub-hosted runners, so rebuilding a commit is not guaranteed to produce identical bytes. |
+| Timeouts, retries, graceful shutdown and load sanity | Done: the server has request/connection timeouts and graceful shutdown; GitHub Pages retries deployment once; CI runs server and UI benchmarks. |
+| Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data or third-party integrations; environments are deployment concerns, and external error tracking could expose browser-local workflow data. |
 
 ## Benchmark
 
@@ -235,7 +254,7 @@ Settings:
   included) is above this many milliseconds.
 - `CHROME_PATH`: use another Chromium or Chrome executable.
 
-The CI workflow runs the UI benchmark on Node.js 24 with a 100 ms budget, so it
+The CI workflow runs the UI benchmark on Node.js 26 with a 100 ms budget, so it
 fails only on large slowdowns.
 
 Median work time in milliseconds with the CPU slowed down 4×, before and after
