@@ -39,7 +39,7 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 
 test('serves each page file with its content type and security headers', () => withServer(async port => {
-  for (const [pathname, file, type] of [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'], ['/versions.js', 'versions.js', 'text/javascript'], ['/memory.js', 'memory.js', 'text/javascript'], ['/runner.js', 'runner.js', 'text/javascript'], ['/nl2flow.js', 'nl2flow.js', 'text/javascript']]) {
+  for (const [pathname, file, type] of [['/', 'index.html', 'text/html'], ['/styles.css', 'styles.css', 'text/css'], ['/app.js', 'app.js', 'text/javascript'], ['/panels.js', 'panels.js', 'text/javascript'], ['/cron.js', 'cron.js', 'text/javascript'], ['/sandbox.js', 'sandbox.js', 'text/javascript'], ['/schema.js', 'schema.js', 'text/javascript'], ['/history.js', 'history.js', 'text/javascript'], ['/templates.js', 'templates.js', 'text/javascript'], ['/versions.js', 'versions.js', 'text/javascript'], ['/memory.js', 'memory.js', 'text/javascript'], ['/runner.js', 'runner.js', 'text/javascript'], ['/nl2flow.js', 'nl2flow.js', 'text/javascript']]) {
     const response = await request(port, { path: pathname });
     assert.equal(response.status, 200);
     assert.match(response.headers['content-type'], new RegExp(`^${type}`));
@@ -159,7 +159,7 @@ test('answers HEAD without a body and rejects other methods', () => withServer(a
 }));
 
 test('returns 404 for unknown paths and does not serve other files', () => withServer(async port => {
-  for (const pathname of ['/missing', '/server.js', '/package.json', '/../server.js', '/%2e%2e/server.js']) {
+  for (const pathname of ['/missing', '/server.js', '/automation.js', '/integrations.js', '/api/status', '/package.json', '/../server.js', '/%2e%2e/server.js']) {
     assert.equal((await request(port, { path: pathname })).status, 404, pathname);
   }
 }));

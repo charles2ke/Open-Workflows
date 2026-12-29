@@ -250,6 +250,8 @@
       result.name = result.name.slice(0, MAX_NAME);
       for (const { key, options } of allFields(step.type)) {
         read(key);
+        // The default is stored as an empty value; its name, such as POST, is fine too.
+        if (options && options.some(([value, label]) => !value && label === result[key])) result[key] = '';
         if (options && result[key] && !options.some(([value]) => value === result[key])) reject(`${label} has an unknown ${key}`);
       }
       if (/^\s*https?:\/\/[^/?#]*@/i.test(result.url || '')) reject(`${label} has a user name or password in its address. Use a credential instead`);
@@ -319,5 +321,5 @@
     } catch { return reject('The link is incomplete or damaged'); }
   }
 
-  return { TYPES, OPERATORS, RESERVED, MAX_STEPS, MAX_NAME, MAX_FILE, MAX_RETRIES, MAX_RETRY_DELAY, REFERENCE, fieldsOf, canRetry, opensBlock, structure, removeStep, endOf, slug, slugs, originOf, sameName, findWorkflow, problems, cleanTags, exportStep, exportWorkflow, dependencies, importWorkflow, mergeImport, encodeShare, decodeShare };
+  return { TYPES, OPERATORS, RESERVED, MAX_STEPS, MAX_NAME, MAX_FILE, MAX_RETRIES, MAX_RETRY_DELAY, REFERENCE, settingsOf: allFields, fieldsOf, canRetry, opensBlock, structure, removeStep, endOf, slug, slugs, originOf, sameName, findWorkflow, problems, cleanTags, exportStep, exportWorkflow, dependencies, importWorkflow, mergeImport, encodeShare, decodeShare };
 });

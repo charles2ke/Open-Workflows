@@ -1,0 +1,321 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { createServer } = require('../server');
+const { createAutomation, fromEnvironment } = require('../automation');
+const Integrations = require('../integrations');
+const Schema = require('../schema');
+
+// Values made for these tests only.
+const token = 'test-'.repeat(5);
+const credentialsKey = 'key-'.repeat(6);
+const quiet = { error() {} };
+const step = (type, name, config = '', settings = {}) => ({ type, name, description: '', config, ...settings });
+const file = (name, steps, workflows = []) => ({ format: 'open-workflows', version: 1, name, steps, workflows });
+
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+function mockApi(answer) {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    let body = '';
+    request.on('data', chunk => { body += chunk; });
+    request.on('end', () => {
+      requests.push({ method: request.method, url: request.url, headers: request.headers, body });
+      const [status, text, headers = {}] = answer(requests.length, requests.at(-1));
+      response.writeHead(status, headers).end(text);
+    });
+  });
+  return { server, requests };
+}
+
+async function withAutomation(run, settings = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-workflows-'));
+  const clock = { now: new Date('2026-12-29T08:59:30Z') };
+  const create = extra => createAutomation({ dataDir, token, credentialsKey, allowPrivate: true, now: () => clock.now, log: quiet, ...settings, ...extra });
+  let automation = create();
+  let server = createServer({ automation });
+  let port = await listen(server);
+  const call = async (method, pathname, body, headers = { Authorization: ['Bearer', token].join(' ') }) => {
+    const response = await fetch(`http://127.0.0.1:${port}${pathname}`, { method, headers, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+    return { status: response.status, headers: response.headers, body: response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text() };
+  };
+  const finished = async (id, status) => {
+    for (let n = 0; n < 200; n++) {
+      const { body } = await call('GET', `/api/runs/${id}`);
+      if (status ? body.status === status : !['Queued', 'Running'].includes(body.status)) return body;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error('The run did not finish');
+  };
+  const restart = async extra => {
+    await Promise.all([server.shutdown(1000), automation.stop(50)]);
+    automation = create(extra);
+    server = createServer({ automation });
+    port = await listen(server);
+  };
+  try {
+    await run({ call, finished, restart, clock, dataDir, tick: () => automation.tick() });
+  } finally {
+    await Promise.all([server.shutdown(1000), automation.stop(50)]);
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test('a webhook run retries, uses the error path and is recorded with step input and output', async () => {
+  const api = mockApi(count => (count <= 2 ? [500, 'broken'] : count === 3 ? [200, '{"ok":true}'] : [503, 'down']));
+  const port = await listen(api.server);
+  try {
+    await withAutomation(async ({ call, finished }) => {
+      const steps = [
+        step('trigger', 'Order', 'sample', { start: 'webhook' }),
+        step('action', 'Send', '', { kind: 'http', url: `http://127.0.0.1:${port}/orders/{{feedback.id}}`, body: '{"name":"{{feedback.name}}"}', retries: '2', retryDelay: '0' }),
+        step('action', 'Confirm', 'Sent {{send.output.ok}} {{send.status_code}}'),
+        step('error', 'On error'),
+        step('action', 'Report', '{{error.step}} failed: {{error.message}}'),
+      ];
+      const published = (await call('PUT', '/api/workflows/orders', file('Orders', steps))).body;
+      assert.match(published.hook, /^hooks\/[\w-]{32}$/);
+      const started = await call('POST', `/${published.hook}`, '{"id":7,"name":"A \\"B\\""}', {});
+      assert.equal(started.status, 202);
+      const good = await finished(started.body.run);
+      assert.equal(good.status, 'Completed');
+      assert.equal(good.trigger, 'webhook');
+      assert.equal(good.trace[1].attempts, 3);
+      assert.equal(good.trace[1].output, '{"ok":true}');
+      assert.match(good.trace[2].output, /^Sent true 200/);
+      assert.equal(api.requests[0].url, '/orders/7');
+      assert.deepEqual(JSON.parse(api.requests[2].body), { name: 'A "B"' });
+
+      const failing = await finished((await call('POST', `/${published.hook}`, '{"id":8}', {})).body.run);
+      assert.equal(failing.status, 'Error handled');
+      assert.equal(failing.trace[1].attempts, 3);
+      assert.equal(failing.trace[1].input, '{"id":8}');
+      assert.match(failing.trace.at(-1).output, /^Send failed: The server answered 503: down/);
+      assert.equal(failing.snapshot, undefined);
+      const { body: runs } = await call('GET', '/api/runs');
+      assert.equal(runs.length, 2);
+
+      assert.equal((await call('POST', '/hooks/unknown', 'x', {})).status, 404);
+      assert.equal((await call('GET', `/${published.hook}`, undefined, {})).status, 405);
+      assert.equal((await call('POST', `/${published.hook}`, 'x'.repeat(100001), {})).status, 413);
+      const again = (await call('PUT', '/api/workflows/orders', file('Orders', steps))).body;
+      assert.equal(again.hook, published.hook, 'publishing again keeps the address');
+      assert.equal((await call('DELETE', '/api/workflows/orders')).status, 200);
+      assert.equal((await call('POST', `/${published.hook}`, 'x', {})).status, 404);
+    });
+  } finally { api.server.close(); }
+});
+
+test('scheduled workflows run when due and remember values between runs', () => withAutomation(async ({ call, finished, clock, tick, restart }) => {
+  const steps = [step('trigger', 'Morning', 'hello', { start: 'schedule', cron: '0 9 * * *' }), step('action', 'Show', 'Before: {{memory.last}}'), step('memory', 'Keep', 'last')];
+  const published = (await call('PUT', '/api/workflows/digest', file('Digest', steps))).body;
+  assert.equal(published.nextRun, '2026-12-29T09:00:00.000Z');
+  tick();
+  assert.deepEqual((await call('GET', '/api/runs')).body, []);
+  clock.now = new Date('2026-12-29T09:00:00Z');
+  tick();
+  tick();
+  let { body: runs } = await call('GET', '/api/runs');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].trigger, 'schedule');
+  assert.equal((await finished(runs[0].id)).trace[1].output, 'Before: : hello');
+  await restart();
+  clock.now = new Date('2026-12-30T09:00:10Z');
+  tick();
+  ({ body: runs } = await call('GET', '/api/runs'));
+  assert.equal(runs.length, 2);
+  assert.equal((await finished(runs[0].id)).trace[1].output, 'Before: Before: : hello: hello');
+}));
+
+test('an approval waits, survives a restart and continues once', async () => {
+  const api = mockApi(() => [200, 'built']);
+  const port = await listen(api.server);
+  try {
+    await withAutomation(async ({ call, finished, restart }) => {
+      const steps = [step('trigger', 'Start', 'v1'), step('action', 'Build', '', { kind: 'http', url: `http://127.0.0.1:${port}/` }), step('approval', 'Review', 'Ship {{feedback}}?'), step('action', 'Ship', 'Shipped')];
+      await call('PUT', '/api/workflows/ship', file('Ship', steps));
+      const { body: { run } } = await call('POST', '/api/workflows/ship/run', { input: 'v2' });
+      const waiting = await finished(run);
+      assert.deepEqual([waiting.status, waiting.waiting.message], ['Waiting', 'Ship v2?']);
+      await restart();
+      assert.equal((await call('POST', `/api/runs/${run}/decision`, { approved: 'yes' })).status, 400);
+      const answers = await Promise.all([call('POST', `/api/runs/${run}/decision`, { approved: true, note: 'go' }), call('POST', `/api/runs/${run}/decision`, { approved: true })]);
+      assert.deepEqual(answers.map(answer => answer.status).sort(), [202, 409]);
+      const done = await finished(run, 'Completed');
+      assert.equal(done.output, 'Shipped: built');
+      assert.equal(api.requests.length, 1, 'earlier actions are not repeated');
+    });
+  } finally { api.server.close(); }
+});
+
+test('runs interrupted by a stop are reported and not repeated', () => withAutomation(async ({ call, finished, restart }) => {
+  await call('PUT', '/api/workflows/slow', file('Slow', [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: 'http://127.0.0.1:1/', retries: '5', retryDelay: '60' })]));
+  const { body: { run } } = await call('POST', '/api/workflows/slow/run', {});
+  await finished(run, 'Running');
+  await restart();
+  const result = await finished(run);
+  assert.equal(result.status, 'Failed');
+  assert.match(result.failure.message, /server stopped/);
+}));
+
+test('the API needs the token and rejects workflows that cannot run', () => withAutomation(async ({ call }) => {
+  for (const headers of [{}, { Authorization: ['Bearer', 'wrong'].join(' ') }, { Authorization: ['Basic', token].join(' ') }]) assert.equal((await call('GET', '/api/workflows', undefined, headers)).status, 401);
+  assert.equal((await call('GET', '/api/nothing')).status, 404);
+  assert.equal((await call('GET', '/api/runs/..%2f..%2fcredentials')).status, 404);
+  assert.equal((await call('PATCH', '/api/runs')).headers.get('allow'), 'GET');
+  assert.equal((await call('PUT', '/api/workflows/a', '{')).status, 400);
+  const invalid = await call('PUT', '/api/workflows/a', file('A', [step('trigger', 'S'), step('merge', 'M')]));
+  assert.equal(invalid.status, 422);
+  assert.match(invalid.body.error, /“A”, step 2: Merge has no branch/);
+  assert.deepEqual((await call('GET', '/api/workflows')).body, []);
+  assert.equal((await call('GET', '/', undefined, {})).status, 200);
+}));
+
+test('credentials are encrypted, never returned and only sent to their server', async () => {
+  const api = mockApi(() => [200, 'ok']);
+  const port = await listen(api.server);
+  const secret = 'value-'.repeat(4);
+  try {
+    await withAutomation(async ({ call, finished, dataDir, restart }) => {
+      const origin = `http://127.0.0.1:${port}`;
+      assert.equal((await call('PUT', '/api/credentials/My%20API', { type: 'http', values: { origin, header: 'X-Key', value: secret } })).status, 200);
+      assert.deepEqual((await call('GET', '/api/credentials')).body.map(({ name, type }) => ({ name, type })), [{ name: 'My API', type: 'http' }]);
+      const stored = fs.readFileSync(path.join(dataDir, 'credentials.json'), 'utf8');
+      assert.equal(stored.includes(secret) || stored.includes(Buffer.from(secret).toString('base64').slice(0, 20)), false);
+      assert.equal(fs.statSync(path.join(dataDir, 'credentials.json')).mode & 0o777, 0o600);
+      const workflow = url => file('W', [step('trigger', 'S', 'x'), step('action', 'Call', '', { kind: 'http', url, credential: 'my api' })]);
+      const run = async url => { await call('PUT', '/api/workflows/w', workflow(url)); return finished((await call('POST', '/api/workflows/w/run', {})).body.run); };
+      assert.equal((await run(`${origin}/`)).status, 'Completed');
+      assert.equal(api.requests[0].headers['x-key'], secret);
+      assert.match((await run(`http://localhost:${port}/`)).failure.message, /can only be used for/);
+      assert.equal(api.requests.length, 1);
+      const missing = await call('PUT', '/api/workflows/w', file('W', [step('trigger', 'S'), step('action', 'Post', '', { kind: 'slack', credential: 'Team' })]));
+      assert.deepEqual(missing.body.missingCredentials, ['Team']);
+      await restart({ credentialsKey: 'other-'.repeat(4) });
+      assert.match((await run(`${origin}/`)).failure.message, /cannot be read with the current/);
+      await restart({ credentialsKey: '' });
+      assert.equal((await call('PUT', '/api/credentials/b', { type: 'http', values: { origin, value: 'x' } })).status, 409);
+      for (const name of fs.readdirSync(path.join(dataDir, 'runs'))) assert.equal(fs.readFileSync(path.join(dataDir, 'runs', name), 'utf8').includes(secret), false);
+    });
+  } finally { api.server.close(); }
+});
+
+test('private addresses are blocked unless allowed', async () => {
+  for (const address of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.1.1', '172.20.0.1', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::ffff:127.0.0.1', 'fe80::1', 'fd00::1', '2002:7f00:1::', '64:ff9b::7f00:1']) assert.equal(Integrations.isPublicAddress(address), false, address);
+  for (const address of ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111']) assert.equal(Integrations.isPublicAddress(address), true, address);
+  const api = mockApi(() => [302, '', { Location: '/other' }]);
+  const port = await listen(api.server);
+  try {
+    for (const host of ['127.0.0.1', 'localhost', '2130706433', '0x7f.1', '[::1]', '[::ffff:127.0.0.1]']) {
+      const result = await Integrations.perform({ type: 'http', method: 'GET', url: `http://${host}:${port}/`, body: '' }, () => null);
+      assert.deepEqual([result.ok, result.retry], [false, false], host);
+      assert.match(result.error, /private network/, host);
+    }
+    assert.equal(api.requests.length, 0);
+    const redirect = await Integrations.perform({ type: 'http', method: 'GET', url: `http://127.0.0.1:${port}/`, body: '' }, () => null, { allowPrivate: true });
+    assert.match(redirect.error, /302 \(redirects are not followed\)/);
+    assert.equal(api.requests.length, 1);
+  } finally { api.server.close(); }
+});
+
+test('posts Slack messages without revealing the webhook address in errors', async () => {
+  const api = mockApi(count => (count === 1 ? [200, 'ok'] : [404, 'no_service']));
+  const port = await listen(api.server);
+  try {
+    const credential = () => ({ type: 'slack', values: { url: `http://127.0.0.1:${port}/secret-path` } });
+    const post = () => Integrations.perform({ type: 'slack', credential: 'Team', message: 'Hi' }, credential, { allowPrivate: true });
+    assert.equal((await post()).ok, true);
+    assert.deepEqual(JSON.parse(api.requests[0].body), { text: 'Hi' });
+    assert.deepEqual(await post(), { ok: false, error: 'Slack answered 404: no_service', retry: false });
+  } finally { api.server.close(); }
+});
+
+test('sends email over SMTP and does not repeat a message that was handed over', async () => {
+  const sessions = [];
+  let last = '250 queued';
+  const server = net.createServer(socket => {
+    const session = { commands: [], data: '' };
+    sessions.push(session);
+    let inData = false;
+    let buffer = '';
+    socket.on('error', () => {});
+    socket.write('220 mail\r\n');
+    socket.on('data', chunk => {
+      buffer += chunk;
+      for (let at; (at = buffer.indexOf('\r\n')) !== -1;) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        if (inData) { if (line === '.') { inData = false; socket.write(`${last}\r\n`); } else session.data += `${line}\n`; continue; }
+        session.commands.push(line);
+        if (line === 'DATA') { inData = true; socket.write('354 go\r\n'); } else socket.write(line.startsWith('EHLO') ? '250-mail\r\n250 OK\r\n' : line.includes('nobody') ? '550 unknown\r\n' : '250 OK\r\n');
+      }
+    });
+  });
+  const port = await listen(server);
+  try {
+    const credential = () => ({ type: 'email', values: { host: '127.0.0.1', port: String(port), security: 'none', user: '', password: '', from: 'bot@example.com' } });
+    const mail = changes => Integrations.perform({ type: 'email', credential: 'Mail', to: 'a@example.com, b@example.com', subject: 'Grüße an alle, die das lesen ✓', message: 'Hallo\n.\nWelt ✓', ...changes }, credential, { allowPrivate: true });
+    assert.deepEqual(await mail(), { ok: true, output: 'Email sent to a@example.com, b@example.com' });
+    assert.deepEqual(sessions[0].commands.slice(1, 5), ['MAIL FROM:<bot@example.com>', 'RCPT TO:<a@example.com>', 'RCPT TO:<b@example.com>', 'DATA']);
+    const [head, body] = sessions[0].data.split('\n\n');
+    assert.equal(Buffer.from(body, 'base64').toString(), 'Hallo\n.\nWelt ✓');
+    const subject = /Subject: ((?:.|\n )*)/.exec(head)[1];
+    assert.equal(subject.split(/\s+/).map(word => Buffer.from(/\?B\?(.*)\?=/.exec(word)[1], 'base64').toString()).join(''), 'Grüße an alle, die das lesen ✓');
+    assert.equal((await mail({ to: 'nobody@example.com' })).retry, false);
+    assert.match((await mail({ to: 'a@example.com>\r\nDATA' })).error, /email addresses/);
+    last = '451 try later';
+    assert.deepEqual(await mail(), { ok: false, error: 'The mail server answered: 451 try later', retry: false });
+  } finally { server.close(); }
+});
+
+test('checks credentials before saving them', () => {
+  const check = Integrations.checkCredential;
+  assert.deepEqual(check('http', { origin: 'https://api.example.com/path', value: 'x' }), { origin: 'https://api.example.com', header: 'Authorization', value: 'x' });
+  assert.throws(() => check('http', { origin: 'http://api.example.com', value: 'x' }), /https/);
+  assert.throws(() => check('http', { origin: 'https://a.example', header: 'Host', value: 'x' }), /header name/);
+  assert.throws(() => check('http', { origin: 'https://a.example', value: 'x\r\nY: z' }), /not valid/);
+  assert.throws(() => check('email', { host: 'mail.example.com', port: '25', security: 'none', user: 'u', password: 'p', from: 'a@b.example' }), /only be used with encryption/);
+  assert.throws(() => check('constructor', {}), /not known/);
+});
+
+test('the AI assistant proposes a checked workflow or asks a question', async () => {
+  let content;
+  const api = mockApi(() => [200, JSON.stringify({ choices: [{ message: { content } }] })]);
+  const port = await listen(api.server);
+  try {
+    await withAutomation(async ({ call }) => {
+      const workflow = file('W', [step('trigger', 'Start', 'x')]);
+      assert.equal((await call('POST', '/api/assist', { prompt: 'add', workflow })).status, 409);
+      await call('PUT', '/api/credentials/ai', { type: 'ai', values: { url: `http://127.0.0.1:${port}/v1/chat/completions`, model: 'test', key: 'k' } });
+      assert.equal((await call('GET', '/api/status')).body.assistant, true);
+      const ask = () => call('POST', '/api/assist', { prompt: 'Add a greeting', workflow });
+      content = `\`\`\`json\n${JSON.stringify({ name: 'W', steps: [...workflow.steps, step('action', 'Greet', 'Hi')] })}\n\`\`\``;
+      assert.deepEqual((await ask()).body.workflow.steps.map(item => item.name), ['Start', 'Greet']);
+      assert.match(api.requests[0].body, /Add a greeting/);
+      content = '{"question":"Which step?"}';
+      assert.deepEqual((await ask()).body, { question: 'Which step?' });
+      for (const bad of ['sorry', '{"name":"W","steps":[]}', JSON.stringify({ steps: [step('action', 'A')] }), 'null']) { content = bad; assert.equal((await ask()).status, 502, bad); }
+    });
+  } finally { api.server.close(); }
+});
+
+test('automation is off by default and refuses unsafe settings', async () => {
+  assert.equal(fromEnvironment({}, 4), null);
+  assert.throws(() => fromEnvironment({ AUTOMATION_TOKEN: token, DATA_DIR: '/unused' }, 2), /single process/);
+  assert.throws(() => fromEnvironment({ AUTOMATION_TOKEN: 'short', DATA_DIR: '/unused' }, 1), /at least 16/);
+  assert.throws(() => fromEnvironment({ AUTOMATION_TOKEN: token }, 1), /DATA_DIR/);
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: '0', WEB_CONCURRENCY: '2', AUTOMATION_TOKEN: token }, stdio: 'ignore' });
+  assert.equal(await new Promise(resolve => child.on('exit', resolve)), 1);
+});
+
+test('templates can be published', () => withAutomation(async ({ call }) => {
+  for (const template of require('../templates')) {
+    const response = await call('PUT', `/api/workflows/${template.id}`, Schema.exportWorkflow(template, template.workflows));
+    assert.equal(response.status, 200, `${template.id}: ${response.body.error}`);
+  }
+}));

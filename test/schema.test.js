@@ -127,3 +127,10 @@ test('every template is valid and finishes in a preview', () => {
     assert.equal(result.status, 'Completed', `${template.name}: ${result.failure?.message}`);
   }
 });
+
+test('importing accepts the shown name of a default option', () => {
+  const file = { format: 'open-workflows', version: 1, name: 'Post', steps: [{ type: 'action', name: 'Send', description: '', config: '', kind: 'http', url: 'https://example.com', method: 'POST' }] };
+  assert.equal(Schema.importWorkflow(file).steps[0].method, '');
+  file.steps[0].method = 'TRACE';
+  assert.throws(() => Schema.importWorkflow(file), /unknown method/);
+});

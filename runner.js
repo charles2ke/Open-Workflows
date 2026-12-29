@@ -20,6 +20,8 @@
   class StepError extends Error {
     constructor(message, retry = false) { super(message); this.retry = retry; }
   }
+  // Requested between steps so that a long run lets the server do other work.
+  const TURN = { type: 'turn' };
   // Ends the run early: Stopped, Rejected, Paused, Waiting or Failed.
   class Halt {
     constructor(status, index, details = {}) { Object.assign(this, { status, index }, details); }
@@ -213,6 +215,7 @@
       if (depth === 0 && executed >= context.limit) throw new Halt('Paused', index);
       if (++context.executed > MAX_EXECUTED) throw new Halt('Failed', index, { failure: { step: text(step.name), message: `A run can process up to ${MAX_EXECUTED} steps` }, final: true });
       executed++;
+      yield TURN;
       const attempts = { count: 1 };
       const retries = Schema.canRetry(step) ? Math.min(Math.max(parseInt(step.retries, 10) || 0, 0), Schema.MAX_RETRIES) : 0;
       const delay = Math.min(Math.max(parseInt(step.retryDelay || '1', 10) || 0, 0), Schema.MAX_RETRY_DELAY);
@@ -348,6 +351,7 @@
     let next = run.next();
     while (!next.done) {
       const effect = next.value;
+      if (effect === TURN) { next = run.next(); continue; }
       const reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
       if (!reply.waiting) journal.push(reply);
       next = run.next(reply);
@@ -365,6 +369,7 @@
     let next = run.next();
     while (!next.done) {
       const effect = next.value;
+      if (effect === TURN) { await new Promise(done => setTimeout(done, 0)); next = run.next(); continue; }
       const reply = known[journal.length] || (effect.type === 'approval' ? { waiting: true } : await act(effect));
       if (!reply.waiting) journal.push(reply);
       next = run.next(reply);
