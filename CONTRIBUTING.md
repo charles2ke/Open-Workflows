@@ -16,7 +16,7 @@ npm run bench
 ```
 
 The test suite uses Node's built-in test runner. The app has no npm runtime
-dependencies; Playwright is installed only by CI for the optional UI benchmark.
+dependencies; Playwright is a development dependency for the optional UI benchmark.
 Keep changes focused, add tests for behavior changes, and update the README when
 user-facing behavior or deployment requirements change.
 
@@ -26,5 +26,6 @@ Pull requests should pass the CI and container workflows. Use semantic versionin
 for releases and add user-visible changes under `Unreleased` in
 [CHANGELOG.md](CHANGELOG.md). When releasing, move those entries under the new
 version and date, then create a matching `vMAJOR.MINOR.PATCH` Git tag. The
-container workflow publishes the main-branch image; use its commit SHA for
-reproducible deployments rather than the mutable `latest` tag.
+container workflow publishes the main-branch image; use its published digest
+(`ghcr.io/charles2ke/open-workflows@sha256:...`) for reproducible deployments.
+Commit-SHA and `latest` tags can both be overwritten on rebuild.

@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
 
 concurrency:
   group: container-${{ github.ref }}
@@ -30,7 +32,7 @@ jobs:
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           # Docker Hub often rate-limits shared runners (429 Too Many Requests),
           # so pull the official image through Google's Docker Hub mirror.
-          docker build --build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine -t "$IMAGE:$GITHUB_SHA" .
+          docker build --pull --build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine -t "$IMAGE:$GITHUB_SHA" .
       - name: Smoke test image
         run: |
           docker run -d --name open-workflows -p 3000:3000 --read-only --cap-drop ALL --security-opt no-new-privileges "$IMAGE:$GITHUB_SHA"

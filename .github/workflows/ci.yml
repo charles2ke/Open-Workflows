@@ -38,7 +38,7 @@ jobs:
           node-version: 26
       - name: Install Playwright and Chromium
         run: |
-          npm install --no-save playwright@1.66.1
+          npm ci
           npx playwright install --with-deps chromium
       - name: UI benchmark (50, 100 and 150 steps)
         run: npm run bench:ui

@@ -128,8 +128,15 @@ image and smoke-tests it (health check, page, metrics and a clean stop) for
 every pull request. Docker Hub often rate-limits shared CI runners, so the
 workflow builds from the same official image through Google's mirror
 (`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine`); you can pass
-that build argument locally too. On every push to `main` it also publishes the image to
+that build argument locally too. On every push to `main` and on a weekly
+schedule, it pulls the current base, tests and publishes the image to
 `ghcr.io/charles2ke/open-workflows`, tagged with the commit SHA and `latest`.
+Both tags can be overwritten by rebuilds. For reproducible deployments and
+rollbacks, use the published package digest
+(`ghcr.io/charles2ke/open-workflows@sha256:...`) instead. To roll out a
+refreshed base image, select the digest from the latest successful Container
+run in GitHub Packages and update the deployment's image reference to that
+digest; deployments pinned to an older digest do not update automatically.
 
 ### Kubernetes
 
@@ -157,7 +164,8 @@ The GHCR package is private by default. Before deploying, either make
 for the namespace so the cluster can pull it.
 
 To deploy a specific image, change `images` in
-`deploy/kubernetes/kustomization.yaml` (for example to a commit SHA tag). Add
+`deploy/kubernetes/kustomization.yaml` to replace `newTag` with the published
+`digest: sha256:...`. Add
 an Ingress or Gateway for your cluster to expose the Service outside it. Each
 pod runs one process (`WEB_CONCURRENCY=1`); scale with replicas rather than
 workers. `KEEP_ALIVE_TIMEOUT_MS` is set to 65000, above the 60-second idle
@@ -180,9 +188,9 @@ push to `main`.
 
 | Checklist item | Status |
 | --- | --- |
-| Dependencies current and vulnerabilities resolved | N/A for application packages: there are no npm dependencies. GitHub Actions and future npm dependencies are monitored by Dependabot; CodeQL scanning runs on pull requests. |
-| Dependency versions pinned/locked | N/A for npm: no application packages are installed or required at runtime, so there is no lockfile. CI actions are pinned to immutable commit SHAs, Node.js LTS versions are explicit, and Playwright is pinned in the UI benchmark install command; Dependabot checks for updates. |
-| CI build, lint and tests on pull requests | Done: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No separate linter is configured or needed for this dependency-free project. |
+| Dependencies current and vulnerabilities resolved | The app has no npm runtime dependencies. Dependabot monitors GitHub Actions and npm development dependencies; CodeQL scanning runs on pull requests. The container is rebuilt weekly against the current Node base. |
+| Dependency versions pinned/locked | CI actions are pinned to commit SHAs and Playwright is locked in the npm lockfile; Dependabot checks both for updates. Node versions and image tags are maintained manually. |
+| CI build, lint and tests on pull requests | Done: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No separate linter is configured. |
 | Core-path coverage; no failing or skipped tests | Done: built-in Node tests cover the workflow logic, persistence/version helpers, HTTP behavior and shutdown. CI fails on test failures; no tests are intentionally skipped. |
 | Secrets management | N/A for application secrets: the app has no credentials or external service integrations. Publishing uses GitHub's `GITHUB_TOKEN` secret. |
 | Authentication, authorization and input validation | N/A for user auth: this static prototype has no accounts, server-side user data or workflow execution endpoint. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
@@ -190,7 +198,7 @@ push to `main`.
 | Observability | Done: `/healthz`, `/readyz`, and `/metrics` provide health, readiness and Prometheus metrics; the server logs request and worker errors to standard error. |
 | Configuration and environments | Done: supported server environment variables and deployment settings are documented above. The stateless app has no separate environment-specific data or configuration. |
 | Setup, architecture, deployment, contribution, license and security docs | Done: see this README, [CONTRIBUTING.md](CONTRIBUTING.md), [LICENSE](LICENSE), and [SECURITY.md](SECURITY.md). |
-| Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by immutable image commit SHA instead of `latest`. |
+| Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by published image digest instead of mutable tags. |
 | Bit-for-bit reproducible builds | N/A: the app has no compiled artifacts; container builds intentionally track patched upstream Node images and GitHub-hosted runners, so rebuilding a commit is not guaranteed to produce identical bytes. |
 | Timeouts, retries, graceful shutdown and load sanity | Done: the server has request/connection timeouts and graceful shutdown; GitHub Pages retries deployment once; CI runs server and UI benchmarks. |
 | Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data or third-party integrations; environments are deployment concerns, and external error tracking could expose browser-local workflow data. |
@@ -215,12 +223,11 @@ takes to render the page.
 
 ### UI benchmark
 
-To measure how quickly the studio responds with large workflows, install
-Playwright and Chromium once (they are not saved as dependencies), then run the
-UI benchmark:
+To measure how quickly the studio responds with large workflows, install the
+locked development dependency and Chromium, then run the UI benchmark:
 
 ```sh
-npm install --no-save playwright
+npm ci
 npx playwright install chromium
 npm run bench:ui
 ```
