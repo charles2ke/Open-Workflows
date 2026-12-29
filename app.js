@@ -58,6 +58,9 @@ function cleanWorkflow(saved) {
   };
 }
 let state;
+// True when the workflow has no id in storage yet. It is saved once at the start,
+// so that all tabs agree which workflow it is.
+let needsId = false;
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
   if (isObject(saved) && !Array.isArray(saved.versions)) {
@@ -66,7 +69,9 @@ try {
     saved.versions = Array.isArray(versions) ? versions : [];
     savedVersionIds = versionIds(saved.versions.filter(isObject));
   } else if (isObject(saved)) versionsInMainKey = true;
-  state = isObject(saved) && Array.isArray(saved.steps) && Array.isArray(saved.runs) ? saved : copy(defaults);
+  const usable = isObject(saved) && Array.isArray(saved.steps) && Array.isArray(saved.runs);
+  needsId = saved === null || (usable && !saved.id);
+  state = usable ? saved : copy(defaults);
 } catch {
   state = copy(defaults);
 }
@@ -83,13 +88,20 @@ let debugLimit = null;
 let debugResult = null;
 const $ = selector => document.querySelector(selector);
 let saveTimer = null;
+// True after a save failed: the page has changes that are not in storage.
+let unsaved = false;
 const save = () => {
   clearTimeout(saveTimer);
   saveTimer = null;
+  unsaved = true;
+  syncStorage();
+  let before;
   try {
+    if (!claimStorage()) throw new Error('The storage is full');
     const { versions, ...workflow } = state;
     const ids = versionIds(versions);
     if (ids !== savedVersionIds) {
+      before = localStorage.getItem(VERSIONS_KEY);
       try {
         localStorage.setItem(VERSIONS_KEY, JSON.stringify(versions));
       } catch (error) {
@@ -97,6 +109,8 @@ const save = () => {
         // that does not fit, keep saving everything in one key as before.
         if (!versionsInMainKey) throw error;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        rememberStorage();
+        unsaved = false;
         updateSaveStatus(true);
         return true;
       }
@@ -104,9 +118,17 @@ const save = () => {
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(workflow));
     versionsInMainKey = false;
+    rememberStorage();
+    unsaved = false;
     updateSaveStatus(true);
     return true;
   } catch {
+    // The stored workflow was not replaced, so its versions must stay as well.
+    if (before !== undefined) {
+      savedVersionIds = null;
+      try { if (before === null) localStorage.removeItem(VERSIONS_KEY); else localStorage.setItem(VERSIONS_KEY, before); } catch {}
+    }
+    rememberStorage();
     updateSaveStatus(false);
     return false;
   }
@@ -666,6 +688,7 @@ $('#theme-toggle').onclick = () => {
   try { localStorage.setItem('open-workflows-theme', theme); } catch {}
 };
 applyTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+if (needsId) save();
 render();
 updateAssistant();
 openSharedLink();

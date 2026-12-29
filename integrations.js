@@ -64,8 +64,12 @@ function send(address, { method = 'GET', headers = {}, body = '', allowPrivate =
       response.on('error', reject);
       response.on('end', () => { clearTimeout(timer); resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }); });
     });
-    const timer = setTimeout(() => request.destroy(new Error(`No complete answer within ${timeout / 1000} seconds`)), timeout);
-    request.on('error', error => { clearTimeout(timer); reject(error); });
+    const stop = error => { clearTimeout(timer); reject(error); request.destroy(); };
+    const timer = setTimeout(() => stop(new Error(`No complete answer within ${timeout / 1000} seconds`)), timeout);
+    request.on('error', stop);
+    // Without this, a server that switches protocols would never end the request.
+    request.on('upgrade', (response, socket) => { socket.destroy(); stop(Object.assign(new Error('The server tried to switch to another protocol'), { blocked: true })); });
+    request.on('close', () => stop(new Error('The connection was closed before the answer was complete')));
     request.end(payload);
   });
 }
@@ -140,7 +144,7 @@ function smtpConnection(socket) {
     },
   };
 }
-const connected = (socket, event) => new Promise((resolve, reject) => { socket.once(event, resolve); socket.once('error', reject); });
+const connected = (socket, event) => new Promise((resolve, reject) => { socket.once(event, resolve); socket.once('error', reject); socket.once('close', () => reject(new Error('The mail server closed the connection'))); });
 
 async function sendEmail(effect, credential, { allowPrivate = false, timeout = TIMEOUT, ca } = {}) {
   const to = effect.to.split(',').map(address => address.trim()).filter(Boolean);

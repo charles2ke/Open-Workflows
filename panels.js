@@ -14,23 +14,78 @@ let library = [];
 let librarySearch = '';
 const allWorkflows = () => [state, ...library];
 function writeLibrary(entries) {
-  try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries)); return true; } catch { return false; }
+  try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries)); } catch { return false; }
+  rememberStorage();
+  return true;
 }
-function loadLibrary() {
+function readLibrary() {
   let saved = [];
   try { saved = JSON.parse(localStorage.getItem(LIBRARY_KEY)); } catch {}
-  library = (Array.isArray(saved) ? saved : []).filter(item => isObject(item) && Array.isArray(item.steps)).map(cleanWorkflow).filter(item => item.id !== state.id);
+  return (Array.isArray(saved) ? saved : []).filter(item => isObject(item) && Array.isArray(item.steps)).map(cleanWorkflow);
 }
+function loadLibrary() {
+  library = readLibrary().filter(item => item.id !== state.id);
+  rememberStorage();
+}
+// Other tabs use the same storage and can have another workflow open. What was
+// last read or written is remembered, so their changes are noticed and read
+// before this tab writes.
+let knownStorage = [];
+// The library to write before the open workflow is saved, because STORAGE_KEY
+// holds a workflow that another tab has open. Null when it holds this one.
+let unclaimed = null;
+const readStorage = () => { try { return [STORAGE_KEY, VERSIONS_KEY, LIBRARY_KEY].map(key => localStorage.getItem(key)); } catch { return knownStorage; } };
+function rememberStorage() { knownStorage = readStorage(); }
+// Reads what other tabs changed. With `adopt`, a newer copy of the open workflow
+// replaces this one unless it has unsaved changes. Returns whether anything changed.
+function syncStorage({ adopt = false } = {}) {
+  const current = readStorage();
+  if (current.every((value, index) => value === knownStorage[index])) return false;
+  knownStorage = current;
+  let main = null;
+  try {
+    main = JSON.parse(current[0]);
+    if (isObject(main) && !Array.isArray(main.versions)) main.versions = JSON.parse(current[1]);
+  } catch {}
+  main = isObject(main) && Array.isArray(main.steps) ? cleanWorkflow(main) : null;
+  let entries = readLibrary();
+  if (main) entries = [main, ...entries.filter(item => item.id !== main.id)];
+  unclaimed = main && main.id !== state.id ? entries : null;
+  library = entries.filter(item => item.id !== state.id);
+  savedVersionIds = null;
+  const latest = entries.find(item => item.id === state.id);
+  if (adopt && latest && saveTimer === null && !unsaved) {
+    const edited = JSON.stringify([latest.name, latest.steps]) !== JSON.stringify([state.name, state.steps]);
+    Object.assign(state, latest);
+    if (edited) changed();
+    if (!state.steps.some(step => step.id === selectedId)) selectedId = state.steps[0]?.id;
+  }
+  return true;
+}
+// Keeps the workflow of another tab in the library before this tab replaces it.
+function claimStorage() {
+  if (unclaimed && !writeLibrary(unclaimed)) return false;
+  unclaimed = null;
+  return true;
+}
+function refreshFromStorage() {
+  // The automation view has forms that must not be cleared while in use.
+  if (syncStorage({ adopt: true }) && currentView !== 'automation') render();
+}
+addEventListener('storage', event => { if (event.key === null || [STORAGE_KEY, VERSIONS_KEY, LIBRARY_KEY].includes(event.key)) refreshFromStorage(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshFromStorage(); });
 const newWorkflow = ({ name, tags = [], steps }) => ({ id: id(), name, tags, steps, versions: [], runs: [], memory: [] });
 // Opens another workflow. The library is written first, so a full browser
 // storage never loses the workflow that was open.
 function switchTo(next, { keep = true, add = [] } = {}) {
+  syncStorage();
   clearTimeout(saveTimer);
   saveTimer = null;
   const previous = state;
   const before = library;
   const entries = [...(keep ? [previous] : []), ...add, ...library];
   if (!writeLibrary(entries.some(item => item.id === next.id) ? entries : [next, ...entries])) { save(); toast(NOT_SAVED); return false; }
+  unclaimed = null;
   state = next;
   library = entries.filter(item => item.id !== next.id);
   savedVersionIds = null;
@@ -38,7 +93,7 @@ function switchTo(next, { keep = true, add = [] } = {}) {
     state = previous;
     library = before;
     savedVersionIds = null;
-    writeLibrary(before);
+    if (!writeLibrary([previous, ...before])) writeLibrary(before);
     save();
     toast(NOT_SAVED);
     return false;
@@ -53,6 +108,7 @@ function switchTo(next, { keep = true, add = [] } = {}) {
 const uniqueName = name => Schema.mergeImport({ name, tags: [], steps: [], workflows: [] }, allWorkflows()).workflow.name;
 // Adds an imported file or template to the library and opens it.
 function addImported(imported) {
+  syncStorage({ adopt: true });
   const { workflow, added } = Schema.mergeImport(imported, allWorkflows());
   const opened = switchTo(newWorkflow(workflow), { add: added.map(newWorkflow) });
   if (opened) toast(`“${workflow.name}” added to your library`);
@@ -84,6 +140,7 @@ function renderLibrary() {
   $('#library-import').onclick = () => $('#library-file').click();
   $('#library-file').onchange = event => importFile(event.target);
   $('#library-new').onclick = () => {
+    syncStorage({ adopt: true });
     const [name, description, config] = NL2Flow.TEMPLATES.trigger;
     if (switchTo(newWorkflow({ name: uniqueName('New workflow'), steps: [{ id: id(), type: 'trigger', name, description, config }] }))) toast('New workflow created');
   };
@@ -91,6 +148,7 @@ function renderLibrary() {
     const template = event.target.closest('[data-template]');
     if (template) { addImported(Schema.importWorkflow({ format: 'open-workflows', version: 1, ...WorkflowTemplates.find(item => item.id === template.dataset.template) }, { id })); return; }
     const button = event.target.closest('[data-library]');
+    if (button) syncStorage({ adopt: true });
     const item = button && allWorkflows().find(workflow => workflow.id === button.dataset.id);
     if (item) libraryAction(button.dataset.library, item);
   };
@@ -107,7 +165,7 @@ function libraryAction(action, item) {
       currentView = 'library'; render();
     } else {
       const rest = library.filter(workflow => workflow !== item);
-      if (!writeLibrary(rest)) { toast(NOT_SAVED); return; }
+      if ((unclaimed && !save()) || !writeLibrary(rest)) { toast(NOT_SAVED); return; }
       library = rest;
       renderLibraryList();
     }
@@ -119,11 +177,14 @@ function libraryAction(action, item) {
       event.preventDefault();
       const name = $('#library-name').value.trim();
       if (!name) return;
+      syncStorage({ adopt: true });
+      item = allWorkflows().find(workflow => workflow.id === item.id);
+      if (!item) { $('#modal').close(); renderLibraryList(); toast('This workflow was deleted in another tab'); return; }
       if (allWorkflows().some(workflow => workflow !== item && Schema.sameName(workflow.name, name))) { toast('Another workflow already has this name'); return; }
       item.name = name;
       item.tags = Schema.cleanTags($('#library-tags').value.split(','));
       if (item === state) changed();
-      const saved = item === state ? save() : writeLibrary(library);
+      const saved = item === state ? save() : (!unclaimed || save()) && writeLibrary(library);
       $('#modal').close();
       render();
       toast(saved ? 'Name and tags saved' : NOT_SAVED);
@@ -208,9 +269,16 @@ function finishRun(run, result, snapshot) {
   const calls = new Set(Schema.dependencies(snapshot.steps, snapshot.workflows));
   const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal } } : {}) };
   const kept = writeRunDetails([details, ...readRunDetails().filter(entry => entry.id !== run.id)]);
+  // Without its details, a waiting run could never continue.
+  const lost = waiting && readRunDetails().find(entry => entry.id === run.id)?.pending?.journal.length !== result.journal.length;
+  if (lost) {
+    delete run.waiting;
+    Object.assign(run, { status: 'Failed', failure: 'Browser storage is full, so this run could not wait for approval' });
+    dropRunDetails([run]);
+  }
   const saved = save();
   currentView = 'activity'; render();
-  toast(!saved ? 'Preview finished, but changes were not saved.' : waiting ? 'The run is waiting for approval' : kept ? 'Local preview finished' : 'Local preview finished. Browser storage is almost full, so some run details were not kept.');
+  toast(!saved ? 'Preview finished, but changes were not saved.' : lost ? `${run.failure}.` : waiting ? 'The run is waiting for approval' : kept ? 'Local preview finished' : 'Local preview finished. Browser storage is almost full, so some run details were not kept.');
 }
 function decideRun(run, approved, note) {
   const pending = readRunDetails().find(entry => entry.id === run.id)?.pending;

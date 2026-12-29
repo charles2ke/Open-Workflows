@@ -134,3 +134,14 @@ test('importing accepts the shown name of a default option', () => {
   file.steps[0].method = 'TRACE';
   assert.throws(() => Schema.importWorkflow(file), /unknown method/);
 });
+
+test('an imported workflow is reused only when everything it calls is the same', () => {
+  const calls = name => [step('trigger', 'In'), step('workflow', 'Call', name)];
+  const imported = { name: 'Main', tags: [], steps: calls('Middle'), workflows: [{ name: 'Middle', tags: [], steps: calls('Leaf') }, { name: 'Leaf', tags: [], steps: [step('trigger', 'New')] }] };
+  const existing = [{ name: 'Middle', steps: calls('Leaf') }, { name: 'Leaf', steps: [step('trigger', 'Old')] }];
+  const { workflow, added } = Schema.mergeImport(imported, existing);
+  assert.equal(workflow.steps[1].config, 'Middle (2)');
+  assert.deepEqual(added.map(item => item.name), ['Middle (2)', 'Leaf (2)']);
+  assert.equal(added[0].steps[1].config, 'Leaf (2)');
+  assert.deepEqual(Schema.mergeImport(imported, imported.workflows).added, []);
+});

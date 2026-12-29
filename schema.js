@@ -289,11 +289,21 @@
       names.add(lines(result));
       return result;
     };
+    // A workflow is reused only when everything it calls is reused as well.
+    const reused = new Map(imported.workflows.filter(workflow => {
+      const match = findWorkflow(existing, workflow.name);
+      return match && content(match) === content(workflow);
+    }).map(workflow => [lines(workflow.name), workflow]));
+    const included = new Set(imported.workflows.map(workflow => lines(workflow.name)));
+    const callsOther = workflow => workflow.steps.some(step => step.type === 'workflow' && included.has(lines(step.config)) && !reused.has(lines(step.config)));
+    for (let size = -1; size !== reused.size;) {
+      size = reused.size;
+      for (const [name, workflow] of reused) if (callsOther(workflow)) reused.delete(name);
+    }
     const renamed = new Map();
     const added = [];
     for (const workflow of imported.workflows) {
-      const match = findWorkflow(existing, workflow.name);
-      if (match && content(match) === content(workflow)) continue;
+      if (reused.has(lines(workflow.name))) continue;
       const name = unique(workflow.name);
       if (name !== workflow.name) renamed.set(lines(workflow.name), name);
       added.push({ ...workflow, name });

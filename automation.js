@@ -106,12 +106,14 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     }
   }
 
+  const queued = [];
   // Only summaries stay in memory; the details of a run are read when needed.
   for (const file of fs.readdirSync(runsDir)) {
     if (!/^[\w-]+\.json$/.test(file)) continue;
     let run;
     try { run = readJson(path.join(runsDir, file)); } catch (error) { log.error(`Skipping a run that cannot be read: ${error.message}`); continue; }
-    if (ACTIVE.includes(run.status)) {
+    if (run.status === 'Queued') queued.push(run);
+    else if (ACTIVE.includes(run.status)) {
       // It is not repeated, because its actions may already have been performed.
       const message = 'The server stopped during this run. It was not repeated';
       Object.assign(run, { status: 'Failed', failure: { step: '', message }, finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
@@ -174,9 +176,13 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     const run = { id: crypto.randomUUID(), workflowId: item.id, name: item.file.name, trigger, status: 'Queued', startedAt: now().toISOString(), finishedAt: null, input: input ?? steps[0].config, output: '', waiting: null, failure: null, trace: [], snapshot: { steps, workflows, memory: [] }, journal: [] };
     saveRun(run);
     runs.set(run.id, summaryOf(run));
-    enqueue(run, () => { run.snapshot.memory = published.get(item.id)?.memory || []; });
+    enqueueNew(run);
     return run.id;
   }
+  const enqueueNew = run => enqueue(run, () => { run.snapshot.memory = published.get(run.workflowId)?.memory || []; });
+  // Runs that were accepted but had not started when the server stopped. A run
+  // with a journal continues after an approval and keeps the memory it had.
+  for (const run of queued.sort((a, b) => a.startedAt.localeCompare(b.startedAt))) (run.journal.length ? enqueue : enqueueNew)(run);
 
   // Starts scheduled runs that are due. Times missed while the server was
   // stopped are skipped, and so is a time when the previous run is not finished.
@@ -315,7 +321,8 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     tick,
     start() { timer = setInterval(tick, 1000); timer.unref(); },
     // Starts nothing new and gives current runs some time to finish. Runs that
-    // do not finish are reported as failed when the server starts again.
+    // do not finish are reported as failed when the server starts again, and
+    // runs that have not started are started then.
     async stop(timeoutMs = 5000) {
       stopping = true;
       clearInterval(timer);

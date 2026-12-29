@@ -365,6 +365,7 @@
   const isPrimitive = value => value === null || (typeof value !== 'object' && typeof value !== 'function');
   const isRecord = value => !isPrimitive(value) && !Array.isArray(value) && !(value instanceof Callable) && !(value instanceof Thrown);
   const STRING_METHODS = new Set(['at', 'charAt', 'charCodeAt', 'codePointAt', 'concat', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'localeCompare', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'slice', 'split', 'startsWith', 'substring', 'toLowerCase', 'toUpperCase', 'trim', 'trimEnd', 'trimStart']);
+  const SEARCHES = new Set(['includes', 'indexOf', 'lastIndexOf', 'split', 'replace', 'replaceAll']);
   const LIST_CALLBACKS = new Set(['every', 'filter', 'find', 'findIndex', 'flatMap', 'forEach', 'map', 'reduce', 'some']);
   const LIST_METHODS = new Set(['at', 'concat', 'flat', 'includes', 'indexOf', 'join', 'lastIndexOf', 'pop', 'push', 'reverse', 'shift', 'slice', 'sort', 'splice', 'unshift', ...LIST_CALLBACKS]);
   const MATH = ['abs', 'ceil', 'floor', 'max', 'min', 'pow', 'round', 'sign', 'sqrt', 'trunc', 'log', 'log10', 'log2', 'exp'];
@@ -438,9 +439,12 @@
       return result;
     };
 
+    const fits = length => { if (length > MAX_LIST) fail(`Lists can have up to ${MAX_LIST} items`, line); };
     function callString(text, method, args) {
       args = args.map(plain);
       const [first, second] = args;
+      // Searching can compare the whole search text at every position.
+      if (SEARCHES.has(method)) charge(text.length * Math.min(String(first).length, text.length) / 256);
       if (method === 'repeat' || method === 'padStart' || method === 'padEnd') {
         const size = method === 'repeat' ? text.length * number(first) : number(first);
         if (!(size <= MAX_TEXT)) fail(`Text can have up to ${MAX_TEXT} characters`, line);
@@ -461,6 +465,15 @@
         const [callback, ...rest] = args;
         if (!(callback instanceof Callable)) fail(`${method} needs a function`, line);
         if (method === 'reduce' && !list.length && !rest.length) fail('reduce of an empty list needs a starting value', line);
+        if (method === 'flatMap') {
+          const result = [];
+          list.forEach((item, index) => {
+            const mapped = callFunction(callback, [item, index]);
+            fits(result.length + (Array.isArray(mapped) ? mapped.length : 1));
+            if (Array.isArray(mapped)) result.push(...mapped); else result.push(mapped);
+          });
+          return sized(result);
+        }
         return sized(list[method]((...items) => callFunction(callback, items.slice(0, method === 'reduce' ? 3 : 2)), ...rest.slice(0, 1)));
       }
       if (method === 'join') return joinList(list, args[0] === undefined ? ',' : str(args[0]));
@@ -468,9 +481,14 @@
         const [callback] = args;
         if (callback !== undefined && !(callback instanceof Callable)) fail('sort needs a function', line);
         if (!callback && !list.every(isPrimitive)) fail('Sorting objects needs a function', line);
+        if (!callback) charge(list.reduce((total, item) => total + (typeof item === 'string' ? item.length : 0), 0) * Math.log2(list.length + 1) / 256);
         return callback ? list.sort((a, b) => number(callFunction(callback, [a, b]))) : list.sort();
       }
-      if (method === 'flat') return sized(list.flat());
+      // Checked before the new list is made, which could otherwise be huge.
+      const added = items => items.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0);
+      if (method === 'flat') { fits(added(list)); return sized(list.flat()); }
+      if (method === 'concat') fits(list.length + added(args));
+      if (SEARCHES.has(method) && typeof args[0] === 'string') charge(list.length * args[0].length / 256);
       const result = list[method](...(['concat', 'push', 'unshift', 'includes', 'indexOf', 'lastIndexOf'].includes(method) ? args : args.map((arg, index) => (method === 'splice' && index > 1 ? arg : plain(arg)))));
       sized(list);
       return sized(result);
@@ -556,6 +574,7 @@
       }
       plain(a);
       plain(b);
+      if (typeof a === 'string' && typeof b === 'string') charge(Math.min(a.length, b.length) / 64);
       switch (operator) {
         case '+': return a + b;
         case '-': return a - b;
@@ -753,6 +772,7 @@
   const MAX_PATTERN = 200;
   const MAX_STATES = 1000;
   const MAX_MATCH_TEXT = 20000;
+  const MAX_MATCH_WORK = 2000000;
   const CLASSES = { d: /\d/, D: /\D/, w: /\w/, W: /\W/, s: /\s/, S: /\S/ };
   function compilePattern(source) {
     const pattern = Array.from(String(source ?? ''));
@@ -784,7 +804,11 @@
         } else tests.push(from.test);
       }
       at++;
-      return { type: 'test', test: value => tests.some(test => test(value)) !== negated };
+      const known = new Map();
+      return { type: 'test', test: value => {
+        if (!known.has(value)) known.set(value, tests.some(test => test(value)) !== negated);
+        return known.get(value);
+      } };
     };
     const alternatives = () => {
       if (++nesting > 50) bad('it is nested too deeply');
@@ -841,6 +865,7 @@
     if (characters.length > MAX_MATCH_TEXT) throw new Error(`Patterns can check up to ${MAX_MATCH_TEXT} characters of text`);
     const isWord = character => character !== undefined && /\w/.test(character);
     let active = new Set();
+    let work = 0;
     for (let at = 0; at <= characters.length; at++) {
       const pending = [...active, start];
       const reached = new Set();
@@ -848,6 +873,7 @@
         const index = pending.pop();
         if (reached.has(index)) continue;
         reached.add(index);
+        if (++work > MAX_MATCH_WORK) throw new Error('The pattern takes too much work for this text. Use a simpler pattern or a shorter text');
         const state = states[index];
         if (state.type === 'match') return true;
         if (state.type === 'split') pending.push(...state.to);

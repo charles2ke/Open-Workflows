@@ -163,6 +163,31 @@ test('runs interrupted by a stop are reported and not repeated', () => withAutom
   assert.match(result.failure.message, /server stopped/);
 }));
 
+test('accepted runs that had not started are started after a restart', () => withAutomation(async ({ call, finished, restart }) => {
+  await call('PUT', '/api/workflows/slow', file('Slow', [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: 'http://127.0.0.1:1/', retries: '1', retryDelay: '1' }), step('error', 'Problem'), step('action', 'Tell', 'Told')]));
+  const { body: { run: first } } = await call('POST', '/api/workflows/slow/run', {});
+  const { body: { run: second } } = await call('POST', '/api/workflows/slow/run', { input: 'later' });
+  await finished(first, 'Running');
+  assert.equal((await call('GET', `/api/runs/${second}`)).body.status, 'Queued');
+  await restart();
+  assert.match((await finished(first)).failure.message, /server stopped/);
+  const result = await finished(second);
+  assert.equal(result.input, 'later');
+  assert.equal(result.trace[1].attempts, 2);
+}));
+
+test('requests end when a server switches protocols or never answers', async () => {
+  const api = net.createServer(socket => { socket.on('error', () => {}).once('data', data => { if (data.includes('/switch')) socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n'); }); });
+  const port = await listen(api);
+  const get = pathname => Integrations.perform({ type: 'http', method: 'GET', url: `http://127.0.0.1:${port}${pathname}` }, () => null, { allowPrivate: true, timeout: 200 });
+  try {
+    const switched = await get('/switch');
+    assert.match(switched.error, /another protocol/);
+    assert.equal(switched.retry, false);
+    assert.match((await get('/silent')).error, /No complete answer/);
+  } finally { api.close(); }
+});
+
 test('the API needs the token and rejects workflows that cannot run', () => withAutomation(async ({ call }) => {
   for (const headers of [{}, { Authorization: ['Bearer', 'wrong'].join(' ') }, { Authorization: ['Basic', token].join(' ') }]) assert.equal((await call('GET', '/api/workflows', undefined, headers)).status, 401);
   assert.equal((await call('GET', '/api/nothing')).status, 404);

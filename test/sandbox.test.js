@@ -38,6 +38,25 @@ test('limits work, text and nesting', () => {
   }
 });
 
+test('built-in functions cannot do unlimited work', () => {
+  const lists = 'const a = "x".repeat(10000).split("");';
+  for (const code of [
+    'const t = "a".repeat(100000); const p = "a".repeat(50000) + "b"; for (let i = 0; i < 20; i++) t.indexOf(p); return 1',
+    'const t = "a".repeat(100000); return t.replaceAll("a".repeat(50000) + "b", "")',
+    'const t = "a".repeat(100000); return t.split("a".repeat(50000) + "b").length',
+    `${lists} return a.flatMap(() => a).length`,
+    `${lists} return a.map(() => a).flat().length`,
+    `${lists} return [].concat(...a.map(() => a)).length`,
+    'const s = "a".repeat(99999); const a = []; for (let i = 0; i < 9000; i++) a.push(s); a.push(s + "b"); return a.sort().length',
+  ]) {
+    const start = Date.now();
+    assert.throws(() => run(code), Error, code);
+    assert.ok(Date.now() - start < 1000, code);
+  }
+  assert.deepEqual(run('return [[1, 2], 3].flatMap(v => v).concat([4], 5, [[6]].flat())'), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(run('return "a, b, c".replaceAll(", ", "-").split("-")'), ['a', 'b', 'c']);
+});
+
 test('explains mistakes with a line number', () => {
   assert.throws(() => run('const a = 1;\nreturn b;'), { message: '“b” is not defined (line 2)' });
   assert.throws(() => run('throw new Error("No customer")'), { message: 'No customer' });
@@ -56,5 +75,6 @@ test('patterns that make regular expressions hang finish quickly', () => {
   const start = Date.now();
   assert.equal(Sandbox.matches('^(a+)+$', `${'a'.repeat(10000)}!`), false);
   assert.equal(Sandbox.matches('(a*)*(a*)*b', 'a'.repeat(10000)), false);
+  assert.throws(() => Sandbox.matches('[a-z]{0,300}!', 'z'.repeat(20000)), /too much work/);
   assert.ok(Date.now() - start < 3000);
 });
