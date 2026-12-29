@@ -137,6 +137,11 @@ rollbacks, use the published package digest
 refreshed base image, select the digest from the latest successful Container
 run in GitHub Packages and update the deployment's image reference to that
 digest; deployments pinned to an older digest do not update automatically.
+GitHub automatically disables scheduled workflows in public repositories after
+60 days without repository activity, so the weekly refresh can stop during
+inactivity. If that happens, open **Actions → Container**, enable the workflow
+if GitHub disabled it, then choose **Run workflow** to refresh the image
+manually. A push to `main` also runs the workflow.
 
 ### Kubernetes
 
