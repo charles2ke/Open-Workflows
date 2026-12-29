@@ -197,7 +197,7 @@ push to `main`.
 | Dependency versions pinned/locked | CI actions are pinned to commit SHAs and Playwright is locked in the npm lockfile; Dependabot checks both for updates. Node versions and image tags are maintained manually. |
 | CI build, lint and tests on pull requests | Partial: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No linter is configured. |
 | Core-path coverage; no failing or skipped tests | Done: built-in Node tests cover the workflow logic, persistence/version helpers, HTTP behavior and shutdown. CI fails on test failures; no tests are intentionally skipped. |
-| Secrets management | N/A for application secrets: the app has no credentials or external service integrations. Publishing uses GitHub's `GITHUB_TOKEN` secret. |
+| Secrets management | N/A for application secrets: the app has no credentials. The browser loads Google Fonts without credentials; publishing uses GitHub's `GITHUB_TOKEN` secret. |
 | Authentication, authorization and input validation | N/A for user auth: this static prototype has no accounts, server-side user data or workflow execution endpoint. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
 | Dependency and code scanning | Done: Dependabot checks GitHub Actions and npm manifests; CodeQL scanning is enabled for pull requests. |
 | Observability | Partial: `/healthz`, `/readyz`, and `/metrics` provide health, readiness and Prometheus metrics; the server logs request and worker errors to standard error, but does not use structured logging. |
@@ -206,7 +206,7 @@ push to `main`.
 | Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by published image digest instead of mutable tags. |
 | Bit-for-bit reproducible builds | N/A: the app has no compiled artifacts; container builds intentionally track patched upstream Node images and GitHub-hosted runners, so rebuilding a commit is not guaranteed to produce identical bytes. |
 | Timeouts, retries, graceful shutdown and load sanity | Done: the server has request/connection timeouts and graceful shutdown; GitHub Pages retries deployment once; CI runs server and UI benchmarks. |
-| Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data or third-party integrations; environments are deployment concerns, and external error tracking could expose browser-local workflow data. |
+| Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data; environments are deployment concerns, and external error tracking could expose browser-local workflow data. The browser does load fonts from Google Fonts. |
 
 ## Benchmark
 

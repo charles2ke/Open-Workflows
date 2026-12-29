@@ -25,7 +25,10 @@ user-facing behavior or deployment requirements change.
 Pull requests should pass the CI and container workflows. Use semantic versioning
 for releases and add user-visible changes under `Unreleased` in
 [CHANGELOG.md](CHANGELOG.md). When releasing, move those entries under the new
-version and date, then create a matching `vMAJOR.MINOR.PATCH` Git tag. The
+version and date. Run `npm version 1.2.3 --no-git-tag-version` (replacing
+`1.2.3` with the release version) to update `package.json` and
+`package-lock.json`, commit those changes with the
+changelog, then create a matching `vMAJOR.MINOR.PATCH` Git tag. The
 container workflow publishes the main-branch image; use its published digest
 (`ghcr.io/charles2ke/open-workflows@sha256:...`) for reproducible deployments.
 Commit-SHA and `latest` tags can both be overwritten on rebuild.
