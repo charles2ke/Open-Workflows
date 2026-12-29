@@ -1,0 +1,129 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Schema = require('../schema');
+const Runner = require('../runner');
+const Templates = require('../templates');
+
+const step = (type, name, config = '', settings = {}) => ({ id: `${type}-${name}`, type, name, description: '', config, ...settings });
+const branching = () => [
+  step('trigger', 'Start', 'hello'),
+  step('condition', 'Check', '', { operator: 'contains', right: 'x', otherwise: 'branch' }),
+  step('action', 'Yes', 'yes'),
+  step('else', 'Otherwise'),
+  step('loop', 'Each'),
+  step('action', 'No', '{{item}}'),
+  step('merge', 'End loop'),
+  step('merge', 'End check'),
+  step('error', 'On error'),
+  step('action', 'Report', '{{error.message}}'),
+];
+// An address that contains a user name and password.
+const withLogin = Object.assign(new URL('https://example.com/'), { username: 'user', password: 'word' }).href;
+const messages = (steps, options) => Schema.problems(steps, options).map(problem => problem.message);
+
+test('finds blocks, depth and the error path', () => {
+  const layout = Schema.structure(branching());
+  assert.deepEqual(layout.depth, [0, 0, 1, 0, 1, 2, 1, 0, 0, 1]);
+  assert.deepEqual([...layout.blocks], [[1, { otherwise: 3, end: 7 }], [4, { otherwise: null, end: 6 }]]);
+  assert.equal(layout.errorAt, 8);
+  assert.deepEqual(layout.problems, []);
+  const names = Schema.removeStep(branching(), 1).map(item => item.name);
+  assert.deepEqual(names, ['Start', 'Yes', 'Each', 'No', 'End loop', 'On error', 'Report']);
+  assert.equal(Schema.endOf(branching()), 8);
+});
+
+test('reports what must be fixed', () => {
+  assert.deepEqual(messages(branching()), []);
+  assert.match(messages([step('action', 'A')])[0], /must be a trigger/);
+  const start = step('trigger', 'Start');
+  for (const [steps, message] of [
+    [[step('merge', 'M')], /nothing|no branch or loop/],
+    [[step('else', 'E')], /Otherwise belongs/],
+    [[step('loop', 'L')], /needs a Merge/],
+    [[step('loop', 'L'), step('else', 'E'), step('merge', 'M')], /Otherwise belongs/],
+    [[step('error', 'E'), step('error', 'F')], /only one error path/],
+    [[step('code', 'C', 'return (')], /Unexpected/],
+    [[step('action', 'A', '{{missing}}')], /does not match a step or variable/],
+    [[step('action', 'A', '', { kind: 'http', url: 'https://{{feedback}}/x' })], /Enter an address/],
+    [[step('action', 'A', '', { kind: 'http', url: withLogin })], /Enter an address/],
+    [[step('action', 'A', '', { kind: 'slack' })], /credential/],
+    [[step('condition', 'C', '', { operator: 'matches', right: '(' })], /pattern is not valid/],
+    [[step('action', 'A', '', { saveAs: 'feedback' })], /cannot be a variable name/],
+    [[step('action', 'A', '', { kind: 'http', url: 'https://a.example', retries: '9' })], /Retries must be/],
+  ]) assert.ok(messages([start, ...steps]).some(item => message.test(item)), `${message}: ${messages([start, ...steps])}`);
+  assert.match(messages([{ ...start, start: 'schedule', cron: '61 * * * *' }])[0], /not a valid minute/);
+  assert.match(messages([start, step('workflow', 'W', 'Other')], { workflows: [] })[0], /no workflow named/);
+});
+
+test('gives every step its own reference name', () => {
+  assert.deepEqual(Schema.slugs([{ name: 'Summarize feedback' }, { name: 'Summarize  feedback!' }, { name: 'Output' }, { name: 'Prüfen' }, { name: '…' }]), ['summarize_feedback', 'summarize_feedback_2', 'output_2', 'prüfen', 'step']);
+});
+
+test('an exported workflow gives the same result after import', () => {
+  const library = [{ name: 'Helper', steps: [step('trigger', 'In'), step('action', 'Out', 'helped')] }, { name: 'Unrelated', steps: [step('trigger', 'In')] }];
+  const workflow = { name: 'Main', tags: ['a'], steps: [...branching().slice(0, 8), step('workflow', 'Call', 'helper')], runs: [{ output: 'secret run' }], memory: [{ key: 'secret memory' }] };
+  const file = JSON.stringify(Schema.exportWorkflow(workflow, library));
+  assert.doesNotMatch(file, /secret/);
+  const imported = Schema.importWorkflow(file);
+  assert.deepEqual(imported.workflows.map(item => item.name), ['Helper']);
+  assert.deepEqual(imported.tags, ['a']);
+  for (const input of ['a\nb', 'xyz']) {
+    const outputs = result => result.trace.map(item => [item.name, item.status, item.output]);
+    assert.deepEqual(outputs(Runner.runSteps(imported.steps, input, { workflows: imported.workflows })), outputs(Runner.runSteps(workflow.steps, input, { workflows: library })));
+  }
+  assert.deepEqual(Schema.exportWorkflow(imported, imported.workflows), JSON.parse(file));
+});
+
+test('rejects malformed files', () => {
+  const good = () => Schema.exportWorkflow({ name: 'W', steps: [step('trigger', 'T')] });
+  const change = edit => { const data = good(); edit(data); return JSON.stringify(data); };
+  for (const [file, message] of [
+    ['{', /not valid JSON/],
+    ['[]', /not an Open Workflows file/],
+    ['{"steps":[]}', /not an Open Workflows file/],
+    [change(data => { data.version = 2; }), /different version/],
+    [change(data => { data.name = ''; }), /no name/],
+    [change(data => { data.steps = []; }), /no steps/],
+    [change(data => { data.steps = Array(501).fill(data.steps[0]); }), /more than 500/],
+    [change(data => { data.steps[0].type = 'shell'; }), /unknown type/],
+    [change(data => { data.steps[0].type = '__proto__'; }), /unknown type/],
+    [change(data => { data.steps[0].start = 'boot'; }), /unknown start/],
+    [change(data => { data.steps[0].config = { a: 1 }; }), /invalid config/],
+    [change(data => { data.workflows = [null]; }), /not a workflow/],
+    [change(data => { data.steps.push({ type: 'action', kind: 'http', url: withLogin }); }), /user name or password/],
+    ['x'.repeat(Schema.MAX_FILE + 1), /too large/],
+  ]) assert.throws(() => Schema.importWorkflow(file), message);
+  const extra = Schema.importWorkflow(change(data => { data.steps[0].token = 'x'; data.steps[0].id = 'dup'; }));
+  assert.equal(extra.steps[0].token, undefined);
+  assert.notEqual(extra.steps[0].id, 'dup');
+});
+
+test('importing never replaces a workflow with the same name', () => {
+  const imported = Schema.importWorkflow(Schema.exportWorkflow({ name: 'Main', steps: [step('trigger', 'T'), step('workflow', 'Call', 'Helper')] }, [{ name: 'Helper', steps: [step('trigger', 'New')] }]));
+  const existing = [{ name: 'main', steps: [] }, { name: 'Helper', steps: [step('trigger', 'Old')] }];
+  const result = Schema.mergeImport(imported, existing);
+  assert.equal(result.workflow.name, 'Main (2)');
+  assert.deepEqual(result.added.map(item => item.name), ['Helper (2)']);
+  assert.equal(result.workflow.steps[1].config, 'Helper (2)');
+  const same = Schema.mergeImport(imported, [{ name: 'Helper', steps: [step('trigger', 'New')] }]);
+  assert.deepEqual(same.added, []);
+});
+
+test('share links hold the whole workflow', () => {
+  const data = Schema.exportWorkflow({ name: 'Prüfung ✓ 日本', steps: [step('trigger', 'T', '🙂'.repeat(5000))] });
+  const link = Schema.encodeShare(data);
+  assert.match(link, /^#workflow=[\w-]+$/);
+  assert.deepEqual(JSON.parse(Schema.decodeShare(link)), data);
+  assert.equal(Schema.decodeShare('#other'), null);
+  assert.throws(() => Schema.decodeShare('#workflow=%%%'), /incomplete or damaged/);
+});
+
+test('every template is valid and finishes in a preview', () => {
+  assert.ok(Templates.length >= 3);
+  for (const template of Templates) {
+    const imported = Schema.importWorkflow({ format: 'open-workflows', version: 1, ...template });
+    assert.deepEqual(Schema.problems(imported.steps, { workflows: imported.workflows }), [], template.name);
+    const result = Runner.runSteps(imported.steps, undefined, { workflows: imported.workflows });
+    assert.equal(result.status, 'Completed', `${template.name}: ${result.failure?.message}`);
+  }
+});

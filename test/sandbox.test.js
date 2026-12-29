@@ -1,0 +1,60 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Sandbox = require('../sandbox');
+
+const run = (code, variables) => Sandbox.run(code, variables);
+
+test('runs common JavaScript', () => {
+  assert.equal(run('return input.trim().toUpperCase()', { input: ' hi ' }), 'HI');
+  assert.deepEqual(run('const data = JSON.parse(input);\nlet total = 0;\nfor (const item of data) { if (item.n > 5) continue; total += item.n; }\nreturn { total, count: data.length };', { input: '[{"n":1},{"n":9},{"n":4}]' }), { total: 5, count: 3 });
+  assert.equal(run('const words = ["b", "a"]; return words.sort().map((word, index) => `${index}:${word}`).join(", ")'), '0:a, 1:b');
+  assert.deepEqual(run('const list = []; for (let i = 0; i < 3; i++) list.push(() => i); return list.map(read => read())'), [0, 1, 2]);
+  assert.equal(run('return 2 + 3 * 4 ** 2 / 2 - 1'), 25);
+  assert.equal(run('return missing?.a.b', { missing: null }), undefined);
+  assert.deepEqual(run('return [3, 1, 2].filter(n => n > 1).reduce((a, b) => a + b, 0)'), 5);
+});
+
+test('code cannot reach anything but its variables', () => {
+  for (const name of ['process', 'require', 'globalThis', 'window', 'document', 'fetch', 'Function', 'eval', 'localStorage']) assert.throws(() => run(`return ${name}`), /not defined/, name);
+  assert.equal(run('return "".constructor'), undefined);
+  assert.equal(run('return [].map.constructor'), undefined);
+  assert.equal(run('return (() => 1).constructor'), undefined);
+  assert.equal(run('return ({}).__proto__'), undefined);
+  assert.throws(() => run('return [].constructor.constructor("return process")()'), /Cannot read/);
+  run('const o = {}; o["__proto__"] = { polluted: true }; const p = JSON.parse("{\\"__proto__\\":{\\"polluted\\":true}}"); return 1');
+  assert.equal({}.polluted, undefined);
+  const outside = { list: [1] };
+  run('data.list.push(2); return data', { data: outside });
+  assert.deepEqual(outside, { list: [1] });
+  assert.throws(() => run('Math.PI = 3'), /Cannot set/);
+  assert.throws(() => run('input = 1', { input: '' }), /cannot be changed/);
+});
+
+test('limits work, text and nesting', () => {
+  for (const code of ['while (true) {}', 'const f = n => f(n + 1); return f(0)', 'return "a".repeat(1e9)', 'return "a".padEnd(1e9)', 'let s = "x"; while (true) s += s', 'let a = [1]; for (let i = 0; i < 40; i++) a = [a, a]; return a + ""', 'let a = [1]; for (let i = 0; i < 40; i++) a = [a, a]; return a', 'let a = [1]; a.push(a); return a', 'let a = [1]; while (true) a = a.concat(a)', `return ${'('.repeat(5000)}`]) {
+    const start = Date.now();
+    assert.throws(() => run(code), Error, code);
+    assert.ok(Date.now() - start < 2000, code);
+  }
+});
+
+test('explains mistakes with a line number', () => {
+  assert.throws(() => run('const a = 1;\nreturn b;'), { message: '“b” is not defined (line 2)' });
+  assert.throws(() => run('throw new Error("No customer")'), { message: 'No customer' });
+  assert.equal(Sandbox.check('return 1'), null);
+  assert.match(Sandbox.check('return 1 +'), /Unexpected the end of the code/);
+  assert.match(Sandbox.check('if (a == b) {}'), /Use === instead of ==/);
+  assert.match(Sandbox.check('class A {}'), /not supported/);
+});
+
+test('patterns match like regular expressions, ignoring case', () => {
+  for (const [pattern, text, expected] of [['^a+b$', 'AAB', true], ['\\bfoo\\b', 'a foo.', true], ['\\bfoo\\b', 'afoo', false], ['a{2,3}c', 'xaac', true], ['a{2}c', 'xac', false], ['[^\\d-]+', '12-3', false], ['(?:ab|cd)*e', 'abcde', true], ['[a-f]\\.x', 'E.X', true], ['', '', true], ['^$', 'a', false]]) assert.equal(Sandbox.matches(pattern, text), expected, `${pattern} on ${text}`);
+  for (const pattern of ['(', 'a)', '*a', '[a', 'a{3,2}', '(?=a)', '(a)\\1', '(a{100}){100}']) assert.throws(() => Sandbox.compilePattern(pattern), /not valid/, pattern);
+});
+
+test('patterns that make regular expressions hang finish quickly', () => {
+  const start = Date.now();
+  assert.equal(Sandbox.matches('^(a+)+$', `${'a'.repeat(10000)}!`), false);
+  assert.equal(Sandbox.matches('(a*)*(a*)*b', 'a'.repeat(10000)), false);
+  assert.ok(Date.now() - start < 3000);
+});

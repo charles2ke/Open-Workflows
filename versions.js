@@ -7,9 +7,11 @@
 })(typeof self !== 'undefined' ? self : this, () => {
   const MAX_VERSIONS = 30;
   const MAX_NOTE_LENGTH = 140;
-  const STEP_FIELDS = ['type', 'name', 'description', 'config'];
   const clone = value => JSON.parse(JSON.stringify(value));
   const list = value => (Array.isArray(value) ? value : []);
+
+  // Compares every setting of a step; a missing one is the same as an empty one.
+  const isEdited = (before, after) => Object.keys({ ...before, ...after }).some(field => field !== 'id' && (before[field] ?? '') !== (after[field] ?? ''));
 
   function diffWorkflows(before = {}, after = {}) {
     const beforeSteps = list(before.steps);
@@ -19,7 +21,7 @@
     const added = afterSteps.filter(step => !beforeById.has(step.id)).map(step => step.name);
     const removed = beforeSteps.filter(step => !afterIds.has(step.id)).map(step => step.name);
     const edited = afterSteps
-      .filter(step => beforeById.has(step.id) && STEP_FIELDS.some(field => (beforeById.get(step.id)[field] ?? '') !== (step[field] ?? '')))
+      .filter(step => beforeById.has(step.id) && isEdited(beforeById.get(step.id), step))
       .map(step => step.name);
     const keptBefore = beforeSteps.filter(step => afterIds.has(step.id)).map(step => step.id);
     const keptAfter = afterSteps.filter(step => beforeById.has(step.id)).map(step => step.id);

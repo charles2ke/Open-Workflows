@@ -188,3 +188,28 @@ test('adds memory steps and sets their key', () => {
   assert.equal(run('set Key to success instructions to hi', keyToSuccess).workflow.steps[0].config, 'hi');
   assert.equal(run('set the name of Send to team to Alert').workflow.steps[3].name, 'Alert');
 });
+
+test('adds branches, loops and other flow steps with the steps that close them', () => {
+  const types = result => result.workflow.steps.slice(4).map(step => step.type);
+  assert.deepEqual(types(run('add a branch')), ['condition', 'else', 'merge']);
+  assert.equal(run('add a branch').workflow.steps[4].otherwise, 'branch');
+  const loop = run('add a loop');
+  assert.deepEqual(types(loop), ['loop', 'merge']);
+  assert.equal(loop.message, 'Added 2 steps: “For each item”, “Merge”.');
+  for (const [prompt, type] of [['add an approval step', 'approval'], ['add a code step', 'code'], ['add a sub-workflow', 'workflow'], ['add an error path', 'error']]) assert.deepEqual(types(run(prompt)), [type], prompt);
+  assert.equal(run('delete the loop', loop.workflow).workflow.steps.length, 4);
+  assert.deepEqual(types(run('add a notification to Sales', run('add an error path').workflow)), ['action', 'error']);
+});
+
+test('reads condition rules and says when it cannot', () => {
+  const pick = ({ left, operator, right }) => ({ left, operator, right });
+  const added = run('add a condition if feedback contains "very urgent"').workflow.steps[4];
+  assert.deepEqual(pick(added), { left: '{{feedback}}', operator: 'contains', right: 'very urgent' });
+  assert.equal(added.name, 'Check feedback');
+  const changed = run('set the rule of step 3 to {{feedback.total}} is greater than 100');
+  assert.deepEqual(pick(changed.workflow.steps[2]), { left: '{{feedback.total}}', operator: 'greater', right: '100' });
+  const unclear = run('set the rule of step 3 to only happy customers');
+  assert.equal(unclear.workflow.steps[2].config, 'only happy customers');
+  assert.equal(unclear.workflow.steps[2].operator, undefined);
+  assert.match(unclear.message, /only a note/);
+});
