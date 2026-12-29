@@ -63,11 +63,28 @@ function syncStorage({ adopt = false } = {}) {
   return true;
 }
 // Keeps the workflow of another tab in the library before this tab replaces it.
+// `save` clears `unclaimed` once it has replaced it.
 function claimStorage() {
-  if (unclaimed && !writeLibrary(unclaimed)) return false;
-  unclaimed = null;
-  return true;
+  return !unclaimed || writeLibrary(unclaimed);
 }
+// Saves a changed library. While STORAGE_KEY holds a workflow of another tab,
+// the open workflow is only in the library, so it is written there as well.
+function saveLibrary(entries) {
+  const stored = unclaimed ? [state, ...entries] : entries;
+  if (!writeLibrary(stored)) return false;
+  library = entries;
+  if (!unclaimed) return true;
+  unclaimed = stored;
+  return save();
+}
+// Asks before something is removed. While the question is open the browser does
+// not deliver what other tabs save, so it gets a moment to do so afterwards.
+const confirmed = async message => {
+  if (!confirm(message)) return false;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  syncStorage({ adopt: true });
+  return true;
+};
 function refreshFromStorage() {
   // The automation view has forms that must not be cleared while in use.
   if (syncStorage({ adopt: true }) && currentView !== 'automation') render();
@@ -83,9 +100,12 @@ function switchTo(next, { keep = true, add = [] } = {}) {
   saveTimer = null;
   const previous = state;
   const before = library;
+  const claim = unclaimed;
+  const known = knownStorage[2];
   const entries = [...(keep ? [previous] : []), ...add, ...library];
-  if (!writeLibrary(entries.some(item => item.id === next.id) ? entries : [next, ...entries])) { save(); toast(NOT_SAVED); return false; }
-  unclaimed = null;
+  const stored = entries.some(item => item.id === next.id) ? entries : [next, ...entries];
+  if (!writeLibrary(stored)) { save(); toast(NOT_SAVED); return false; }
+  if (claim) unclaimed = stored;
   state = next;
   library = entries.filter(item => item.id !== next.id);
   savedVersionIds = null;
@@ -93,7 +113,11 @@ function switchTo(next, { keep = true, add = [] } = {}) {
     state = previous;
     library = before;
     savedVersionIds = null;
-    if (!writeLibrary([previous, ...before])) writeLibrary(before);
+    unclaimed = claim && [previous, ...before];
+    if (!writeLibrary([previous, ...before])) {
+      try { if (known === null) localStorage.removeItem(LIBRARY_KEY); else localStorage.setItem(LIBRARY_KEY, known); } catch {}
+      rememberStorage();
+    }
     save();
     toast(NOT_SAVED);
     return false;
@@ -153,22 +177,24 @@ function renderLibrary() {
     if (item) libraryAction(button.dataset.library, item);
   };
 }
-function libraryAction(action, item) {
+async function libraryAction(action, item) {
   if (action === 'open') { if (item === state) { currentView = 'editor'; render(); } else switchTo(item); }
   if (action === 'copy') { if (switchTo(newWorkflow({ name: uniqueName(item.name), tags: [...item.tags], steps: item.steps.map(step => ({ ...step, id: id() })) }))) toast('Workflow duplicated'); }
   if (action === 'delete') {
-    if (!confirm(`Delete “${item.name}” with its versions, run history and memory? This cannot be undone.`)) return;
-    dropRunDetails(item.runs);
+    if (!await confirmed(`Delete “${item.name}” with its versions, run history and memory? This cannot be undone.`)) return;
+    // Another tab can have changed or deleted it while the question was open.
+    item = allWorkflows().find(workflow => workflow.id === item.id);
+    if (!item) { renderLibraryList(); toast('Workflow deleted'); return; }
     if (item === state) {
       const next = library[0] || newWorkflow(copy(defaults));
       if (!switchTo(next, { keep: false })) return;
       currentView = 'library'; render();
     } else {
-      const rest = library.filter(workflow => workflow !== item);
-      if ((unclaimed && !save()) || !writeLibrary(rest)) { toast(NOT_SAVED); return; }
-      library = rest;
+      const saved = saveLibrary(library.filter(workflow => workflow !== item));
       renderLibraryList();
+      if (!saved) { toast(NOT_SAVED); return; }
     }
+    dropRunDetails(item.runs);
     toast('Workflow deleted');
   }
   if (action === 'edit') {
@@ -184,7 +210,7 @@ function libraryAction(action, item) {
       item.name = name;
       item.tags = Schema.cleanTags($('#library-tags').value.split(','));
       if (item === state) changed();
-      const saved = item === state ? save() : (!unclaimed || save()) && writeLibrary(library);
+      const saved = item === state ? save() : saveLibrary(library);
       $('#modal').close();
       render();
       toast(saved ? 'Name and tags saved' : NOT_SAVED);

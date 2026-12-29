@@ -66,6 +66,13 @@ test('explains mistakes with a line number', () => {
   assert.match(Sandbox.check('class A {}'), /not supported/);
 });
 
+test('reading JSON and numbers from long text counts as work', () => {
+  const start = Date.now();
+  for (const code of ['const s = "{" + "\\"a\\":1,".repeat(16000) + "\\"a\\":1}"; while (true) { JSON.parse(s) }', 'const s = "1".repeat(100000); while (true) { +s; s - 1; parseInt(s) }', 'const a = "x".repeat(100000), b = "x".repeat(99999) + "x"; while (true) { a === b }']) assert.throws(() => run(code), /too much work/);
+  assert.ok(Date.now() - start < 2000);
+  assert.equal(run('return JSON.parse(JSON.stringify("x".repeat(90000))).length'), 90000);
+});
+
 test('patterns match like regular expressions, ignoring case', () => {
   for (const [pattern, text, expected] of [['^a+b$', 'AAB', true], ['\\bfoo\\b', 'a foo.', true], ['\\bfoo\\b', 'afoo', false], ['a{2,3}c', 'xaac', true], ['a{2}c', 'xac', false], ['[^\\d-]+', '12-3', false], ['(?:ab|cd)*e', 'abcde', true], ['[a-f]\\.x', 'E.X', true], ['', '', true], ['^$', 'a', false]]) assert.equal(Sandbox.matches(pattern, text), expected, `${pattern} on ${text}`);
   for (const pattern of ['(', 'a)', '*a', '[a', 'a{3,2}', '(?=a)', '(a)\\1', '(a{100}){100}']) assert.throws(() => Sandbox.compilePattern(pattern), /not valid/, pattern);

@@ -379,6 +379,8 @@
     let calls = 0;
     let line = 1;
     const charge = amount => { ops += amount; if (ops > maxOps) fail('The code did too much work and was stopped', line); };
+    // Reading a number from text takes time for each character.
+    const chargeText = value => { if (typeof value === 'string') charge(value.length / 64); };
     const sized = value => {
       if (typeof value === 'string') { if (value.length > MAX_TEXT) fail(`Text can have up to ${MAX_TEXT} characters`, line); charge(1 + value.length / 64); }
       if (Array.isArray(value)) { if (value.length > MAX_LIST) fail(`Lists can have up to ${MAX_LIST} items`, line); charge(1 + value.length); }
@@ -415,12 +417,13 @@
       if (!Array.isArray(value)) return '[object Object]';
       return joinList(value, ',', depth);
     };
+    const readable = value => { const text = str(value); chargeText(text); return text; };
     const joinList = (value, separator, depth = 0) => {
       const parts = value.map(item => (item === null || item === undefined ? '' : str(item, depth + 1)));
       if (parts.reduce((total, part) => total + part.length + separator.length, 0) > MAX_TEXT + separator.length) fail(`Text can have up to ${MAX_TEXT} characters`, line);
       return sized(parts.join(separator));
     };
-    const number = value => { if (!isPrimitive(value)) fail('A number was expected', line); return Number(value); };
+    const number = value => { if (!isPrimitive(value)) fail('A number was expected', line); chargeText(value); return Number(value); };
     const plain = value => { if (!isPrimitive(value)) fail('Text or a number was expected', line); return value; };
     const json = (value, indent) => {
       const text = JSON.stringify(copyOut(value), null, indent === undefined ? undefined : Math.min(number(indent) || 0, 10));
@@ -530,8 +533,10 @@
       Math: Object.freeze(record({ PI: Math.PI, E: Math.E, ...Object.fromEntries(MATH.map(method => [method, helper((...args) => Math[method](...args.map(number)))])) })),
       JSON: Object.freeze(record({
         parse: helper(text => {
+          text = str(text);
+          charge(text.length / 8);
           let value;
-          try { value = JSON.parse(str(text)); } catch { fail('The text is not valid JSON', line); }
+          try { value = JSON.parse(text); } catch { fail('The text is not valid JSON', line); }
           return copyIn(value);
         }),
         stringify: helper((value, _, indent) => json(value, indent)),
@@ -551,8 +556,8 @@
       Number: helper(value => number(value)),
       String: helper(value => str(value)),
       Boolean: helper(value => Boolean(value)),
-      parseInt: helper((value, base) => parseInt(str(value), base === undefined ? undefined : number(base))),
-      parseFloat: helper(value => parseFloat(str(value))),
+      parseInt: helper((value, base) => parseInt(readable(value), base === undefined ? undefined : number(base))),
+      parseFloat: helper(value => parseFloat(readable(value))),
       isNaN: helper(value => Number.isNaN(number(value))),
     }).map(([key, value]) => [key, { value, constant: true }]));
     const lookup = (scope, name) => {
@@ -566,6 +571,8 @@
     const child = parent => ({ parent, values: new Map() });
 
     const calculate = (operator, a, b) => {
+      chargeText(a);
+      chargeText(b);
       if (operator === '===') return a === b;
       if (operator === '!==') return a !== b;
       if (operator === '+' && (typeof a === 'string' || typeof b === 'string' || !isPrimitive(a) || !isPrimitive(b))) {
@@ -574,7 +581,6 @@
       }
       plain(a);
       plain(b);
-      if (typeof a === 'string' && typeof b === 'string') charge(Math.min(a.length, b.length) / 64);
       switch (operator) {
         case '+': return a + b;
         case '-': return a - b;

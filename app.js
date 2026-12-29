@@ -109,6 +109,7 @@ const save = () => {
         // that does not fit, keep saving everything in one key as before.
         if (!versionsInMainKey) throw error;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        unclaimed = null;
         rememberStorage();
         unsaved = false;
         updateSaveStatus(true);
@@ -118,6 +119,7 @@ const save = () => {
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(workflow));
     versionsInMainKey = false;
+    unclaimed = null;
     rememberStorage();
     unsaved = false;
     updateSaveStatus(true);
@@ -449,8 +451,8 @@ function renderMemory(focusId) {
     render('memory-key');
     toast(saved ? `Saved “${key}” to memory` : 'Changes not saved. Check browser storage.');
   };
-  $('#memory-clear').onclick = () => {
-    if (!confirm(`Clear all ${count} remembered values? This cannot be undone.`)) return;
+  $('#memory-clear').onclick = async () => {
+    if (!await confirmed(`Clear all ${count} remembered values? This cannot be undone.`)) return;
     state.memory = [];
     const saved = save();
     render();
@@ -527,7 +529,7 @@ function renderTest() {
   };
   renderTestResult();
 }
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   const view = event.target.closest('[data-view]');
   if (view) { currentView = view.dataset.view; render(); return; }
   const node = event.target.closest('[data-step]');
@@ -572,7 +574,7 @@ document.addEventListener('click', event => {
   const remove = event.target.closest('[data-delete-version]');
   if (remove) {
     const version = Versions.findVersion(state.versions, remove.dataset.deleteVersion);
-    if (version && confirm(`Delete Version ${version.number}? This cannot be undone.`)) {
+    if (version && await confirmed(`Delete Version ${version.number}? This cannot be undone.`)) {
       Versions.deleteVersion(state, version.id);
       const saved = save();
       renderVersions();
@@ -658,8 +660,8 @@ function changeZoom(value) { zoom = Math.max(70, Math.min(120, value)); applyZoo
 $('#zoom-in').onclick = () => changeZoom(zoom + 10);
 $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
-$('#reset-button').onclick = () => {
-  if (confirm('Reset this workflow to the demo? This removes its steps, versions, run history and memory. Other workflows in your library do not change.')) {
+$('#reset-button').onclick = async () => {
+  if (await confirmed('Reset this workflow to the demo? This removes its steps, versions, run history and memory. Other workflows in your library do not change.')) {
     dropRunDetails(state.runs);
     state = cleanWorkflow({ ...copy(defaults), id: state.id }); undoLog.reset(state); selectedId = 'summarize'; evaluation = null; testInput = null; breakpoints = new Set(); debugLimit = null;
     const saved = save();
