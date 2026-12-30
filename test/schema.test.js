@@ -199,3 +199,53 @@ test('an imported workflow is reused only when everything it calls is the same',
   assert.equal(added[0].steps[1].config, 'Leaf (2)');
   assert.deepEqual(Schema.mergeImport(imported, imported.workflows).added, []);
 });
+
+test('renaming the main import remaps self-calls and calls back from helpers', () => {
+  const calls = name => [step('trigger', 'In'), step('workflow', 'Call', name)];
+  const imported = {
+    name: 'Main',
+    tags: [],
+    steps: calls('Middle'),
+    workflows: [
+      { name: 'Middle', tags: [], steps: calls('Leaf') },
+      { name: 'Leaf', tags: [], steps: calls('Main') }
+    ]
+  };
+  const existing = [
+    { name: 'Main', steps: [step('trigger', 'Existing')] },
+    { name: 'Middle', steps: calls('Leaf') },
+    { name: 'Leaf', steps: calls('Main') }
+  ];
+  const { workflow, added } = Schema.mergeImport(imported, existing);
+  assert.equal(workflow.name, 'Main (2)');
+  assert.equal(workflow.steps[1].config, 'Middle (2)');
+  assert.deepEqual(added.map(item => item.name), ['Middle (2)', 'Leaf (2)']);
+  assert.equal(added[0].steps[1].config, 'Leaf (2)');
+  assert.equal(added[1].steps[1].config, 'Main (2)');
+});
+
+test('renaming a main workflow remaps a direct self-call', () => {
+  const imported = {
+    name: 'Main',
+    tags: [],
+    steps: [step('trigger', 'In'), step('workflow', 'Again', 'Main')],
+    workflows: []
+  };
+  const { workflow, added } = Schema.mergeImport(imported, [{ name: 'Main', steps: [step('trigger', 'Existing')] }]);
+  assert.equal(workflow.name, 'Main (2)');
+  assert.equal(workflow.steps[1].config, 'Main (2)');
+  assert.deepEqual(added, []);
+});
+
+test('a same-named included workflow remains the target of calls', () => {
+  const helper = { name: 'Main', steps: [step('trigger', 'Helper')] };
+  const imported = { name: 'Main', tags: [], steps: [step('trigger', 'In'), step('workflow', 'Call', 'Main')], workflows: [helper] };
+  const added = Schema.mergeImport(imported, []);
+  assert.equal(added.workflow.name, 'Main');
+  assert.equal(added.added[0].name, 'Main (2)');
+  assert.equal(added.workflow.steps[1].config, 'Main (2)');
+  const reused = Schema.mergeImport(imported, [helper]);
+  assert.equal(reused.workflow.name, 'Main (2)');
+  assert.equal(reused.workflow.steps[1].config, 'Main');
+  assert.deepEqual(reused.added, []);
+});

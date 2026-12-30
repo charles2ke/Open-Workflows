@@ -429,7 +429,46 @@
     const number = value => { if (!isPrimitive(value)) fail('A number was expected', line); chargeText(value); return Number(value); };
     const plain = value => { if (!isPrimitive(value)) fail('Text or a number was expected', line); return value; };
     const json = (value, indent) => {
-      const text = JSON.stringify(copyOut(value), null, indent === undefined ? undefined : Math.min(number(indent) || 0, 10));
+      const data = copyOut(value);
+      const space = indent === undefined ? 0 : Math.max(0, Math.floor(Math.min(number(indent) || 0, 10)));
+      let length = 0;
+      const add = count => {
+        length += count;
+        if (length > MAX_TEXT) fail(`Text can have up to ${MAX_TEXT} characters`, line);
+      };
+      const quoted = text => {
+        chargeText(text);
+        add(2);
+        for (let i = 0; i < text.length; i++) {
+          const code = text.charCodeAt(i);
+          if (code === 34 || code === 92 || code === 8 || code === 9 || code === 10 || code === 12 || code === 13) add(2);
+          else if (code < 32) add(6);
+          else if (code >= 0xd800 && code <= 0xdbff && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) { add(2); i++; }
+          else if (code >= 0xd800 && code <= 0xdfff) add(6);
+          else add(1);
+        }
+      };
+      const measure = (item, depth) => {
+        charge(1);
+        if (typeof item === 'string') { quoted(item); return; }
+        if (item === undefined || item === null) { add(4); return; }
+        if (typeof item !== 'object') { add(JSON.stringify(item).length); return; }
+        const array = Array.isArray(item);
+        const entries = array ? item : Object.entries(item).filter(([, entry]) => entry !== undefined);
+        add(2);
+        let count = 0;
+        for (const entry of entries) {
+          const [key, child] = array ? [null, entry] : entry;
+          if (count++) add(1);
+          if (space) add(1 + (depth + 1) * space);
+          if (!array) { quoted(key); add(space ? 2 : 1); }
+          measure(child, depth + 1);
+        }
+        if (space && count) add(1 + depth * space);
+      };
+      if (data === undefined) return undefined;
+      measure(data, 0);
+      const text = JSON.stringify(data, null, space);
       return text === undefined ? undefined : sized(text);
     };
     const helper = action => new Callable(args => action(...args));

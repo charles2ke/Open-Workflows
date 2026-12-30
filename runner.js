@@ -85,12 +85,13 @@
     template = text(template).trim();
     const authority = /^https?:\/\/[^/?#{}\\\s@]+/i.exec(template)?.[0] || '';
     const beforeQuery = value => value.slice(authority.length).split(/[?#]/, 1)[0];
-    const templateSegments = beforeQuery(template).split(/[\\/]/);
+    const referenceMarker = '__URL_REFERENCE_VALUE__';
+    const maskedTemplate = template.replace(Schema.REFERENCE, referenceMarker);
+    const templateSegments = beforeQuery(maskedTemplate).split(/[\\/]/);
     const result = fill(template, frame, inUrl);
     const resultSegments = beforeQuery(result).split(/[\\/]/);
-    const reference = new RegExp(Schema.REFERENCE.source, Schema.REFERENCE.flags.replace('g', ''));
     if (templateSegments.some((segment, index) =>
-      reference.test(segment) && ['.', '..'].includes(resultSegments[index]?.replace(/%2e/gi, '.')))) {
+      segment.includes(referenceMarker) && ['.', '..'].includes(resultSegments[index]?.replace(/%2e/gi, '.')))) {
       throw new StepError('A URL path value cannot be a dot segment');
     }
     return result;

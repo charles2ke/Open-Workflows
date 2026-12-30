@@ -292,10 +292,17 @@
       names.add(lines(result));
       return result;
     };
+    const mainName = unique(imported.name);
+    const mainKey = lines(imported.name);
+    const mainRenamed = mainName !== imported.name;
+    const helperCollision = imported.workflows.some(workflow => lines(workflow.name) === mainKey);
+    const renamed = new Map();
+    if (mainRenamed && !helperCollision) renamed.set(mainKey, mainName);
     // A workflow is reused only when everything it calls is reused as well.
     const reused = new Map(imported.workflows.filter(workflow => {
       const match = findWorkflow(existing, workflow.name);
-      return match && content(match) === content(workflow);
+      return match && content(match) === content(workflow) &&
+        !(mainRenamed && !helperCollision && workflow.steps.some(step => step.type === 'workflow' && sameName(step.config, imported.name)));
     }).map(workflow => [lines(workflow.name), workflow]));
     const included = new Set(imported.workflows.map(workflow => lines(workflow.name)));
     const callsOther = workflow => workflow.steps.some(step => step.type === 'workflow' && included.has(lines(step.config)) && !reused.has(lines(step.config)));
@@ -303,7 +310,6 @@
       size = reused.size;
       for (const [name, workflow] of reused) if (callsOther(workflow)) reused.delete(name);
     }
-    const renamed = new Map();
     const added = [];
     for (const workflow of imported.workflows) {
       if (reused.has(lines(workflow.name))) continue;
@@ -312,7 +318,7 @@
       added.push({ ...workflow, name });
     }
     const point = workflow => ({ ...workflow, steps: workflow.steps.map(step => (step.type === 'workflow' && renamed.has(lines(step.config)) ? { ...step, config: renamed.get(lines(step.config)) } : step)) });
-    return { workflow: point({ name: unique(imported.name), tags: imported.tags, steps: imported.steps }), added: added.map(point) };
+    return { workflow: point({ name: mainName, tags: imported.tags, steps: imported.steps }), added: added.map(point) };
   }
 
   // Share links carry the exported workflow after the #, which browsers do not

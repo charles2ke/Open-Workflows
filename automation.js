@@ -156,8 +156,20 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       Object.assign(run, { finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
       const item = published.get(run.workflowId);
       if (item && result.remembered.length) {
+        const previousMemory = item.memory;
         for (const { key, value } of result.remembered) item.memory = Memory.remember(item.memory, key, value, { at: run.finishedAt });
-        savePublished();
+        try {
+          savePublished();
+        } catch (error) {
+          item.memory = previousMemory;
+          log.error('Automation memory could not be saved:', error);
+          Object.assign(run, {
+            status: 'Failed',
+            output: '',
+            waiting: null,
+            failure: { step: '', message: 'The run could not be saved' },
+          });
+        }
       }
     }
     saveRun(run);

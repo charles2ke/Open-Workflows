@@ -259,6 +259,10 @@ test('HTTP URL references reject path dot segments but allow query values', () =
     ['https://a.example/.{{feedback.a}}/send', { a: '.' }],
     ['https://a.example/%2e{{feedback.a}}/send', { a: '.' }],
     ['https://a.example/x\\{{feedback.a}}/send', { a: '..' }],
+    ['https://a.example/users/{{feedback.part/name}}/send', { 'part/name': '..' }],
+    ['https://a.example/users/{{feedback.part?name}}/send', { 'part?name': '..' }],
+    ['https://a.example/users/{{feedback.part#name}}/send', { 'part#name': '..' }],
+    ['https://a.example/users/{{feedback.part\\name}}/send', { 'part\\name': '..' }],
   ]) {
     const result = Runner.runSteps([
       start(JSON.stringify(input)),
@@ -268,8 +272,16 @@ test('HTTP URL references reject path dot segments but allow query values', () =
     assert.match(result.failure.message, /dot segment/);
   }
 
-  const query = [start('..'), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/users?q={{feedback}}' })];
-  assert.match(Runner.runSteps(query).status, /Completed/);
+  for (const [url, input] of [
+    ['https://a.example/users?q={{feedback}}', '..'],
+    ['https://a.example/users?q={{feedback.part/name}}', { 'part/name': '..' }],
+    ['https://a.example/users?q={{feedback.part?name}}', { 'part?name': '..' }],
+    ['https://a.example/users?q={{feedback.part#name}}', { 'part#name': '..' }],
+    ['https://a.example/users?q={{feedback.part\\name}}', { 'part\\name': '..' }],
+  ]) {
+    const query = [start(typeof input === 'string' ? input : JSON.stringify(input)), step('action', 'Call', '', { kind: 'http', url })];
+    assert.match(Runner.runSteps(query).status, /Completed/, url);
+  }
 });
 
 test('HTTP actions encode values for where they are used', async () => {

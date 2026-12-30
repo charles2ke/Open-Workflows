@@ -305,6 +305,38 @@ test('failed persistence leaves published workflows and credentials unchanged', 
       assert.equal(scheduled.length, 1, 'failed deletion preserves the already-due schedule');
       await finished(scheduled[0].id);
 
+      await call('PUT', '/api/workflows/remember', file('Remember', [
+        step('trigger', 'Start', 'x'),
+        step('memory', 'Keep', 'pending'),
+      ]));
+      const workflowDiskBeforeMemoryFailure = fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8');
+      const temporary = path.join(dataDir, 'workflows.json.tmp');
+      fs.mkdirSync(temporary);
+      let memoryFailure;
+      let memoryRun;
+      try {
+        memoryRun = (await call('POST', '/api/workflows/remember/run', {})).body.run;
+        memoryFailure = await finished(memoryRun);
+      } finally {
+        fs.rmSync(temporary, { recursive: true, force: true });
+      }
+      assert.equal(memoryFailure.status, 'Failed');
+      assert.equal(memoryFailure.failure.message, 'The run could not be saved');
+      const listedMemoryFailure = (await call('GET', '/api/runs')).body.find(run => run.id === memoryRun);
+      assert.equal(listedMemoryFailure.status, 'Failed');
+      assert.equal(listedMemoryFailure.failure.message, 'The run could not be saved');
+      const savedMemoryFailure = (await call('GET', `/api/runs/${memoryRun}`)).body;
+      assert.equal(savedMemoryFailure.status, 'Failed');
+      assert.equal(savedMemoryFailure.failure.message, 'The run could not be saved');
+      assert.equal(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'), workflowDiskBeforeMemoryFailure);
+      const publishedAfterFailure = JSON.parse(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'));
+      assert.deepEqual(publishedAfterFailure.find(item => item.id === 'remember').memory, []);
+
+      const laterRun = (await call('POST', '/api/workflows/remember/run', {})).body.run;
+      const later = await finished(laterRun);
+      assert.equal(later.status, 'Completed');
+      assert.match(later.trace[1].output, /\(none\)/);
+
       const origin = `http://127.0.0.1:${port}`;
       const credential = value => ({ type: 'http', values: { origin, header: 'X-Key', value } });
       assert.equal((await call('PUT', '/api/credentials/key', credential('original'))).status, 200);
