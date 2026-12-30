@@ -567,6 +567,7 @@
       }
       if (method === 'concat') fits(list.length + added(args));
       if (SEARCHES.has(method) && typeof args[0] === 'string') charge(list.length * args[0].length / 256);
+      if (['includes', 'indexOf', 'lastIndexOf'].includes(method) && args.length > 1) args[1] = number(args[1]);
       const result = list[method](...(['concat', 'push', 'unshift', 'includes', 'indexOf', 'lastIndexOf'].includes(method) ? args : args.map((arg, index) => (method === 'splice' && index > 1 ? arg : plain(arg)))));
       sized(list);
       return sized(result);

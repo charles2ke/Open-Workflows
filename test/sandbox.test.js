@@ -93,6 +93,15 @@ test('copying error messages counts against the work budget', () => {
   assert.throws(() => run('const error = new Error("x".repeat(100000)); const values = []; for (let i = 0; i < 1000; i++) values.push(error); return values'), /too much work/);
 });
 
+test('list search indexes cannot perform unbounded native coercion', () => {
+  for (const method of ['includes', 'indexOf', 'lastIndexOf']) {
+    const code = `let a = [1]; for (let i = 0; i < 17; i++) a = [a, a]; return [1].${method}(1, a)`;
+    assert.throws(() => Sandbox.run(code, {}, { maxOps: 2000 }), /A number was expected/);
+    assert.throws(() => run(`return [1].${method}(1, {})`), /A number was expected/);
+  }
+  assert.deepEqual(run('const item = {}; const a = [item, 1, item]; return [a.includes(item), a.indexOf(item, "1"), a.lastIndexOf(item), a.lastIndexOf(item, undefined), a.lastIndexOf(item, -2), a.indexOf(item, Infinity), a.includes(item, NaN)]'), [true, 2, 2, 0, 0, -1, true]);
+});
+
 test('string concatenation checks its size before constructing the result', () => {
   assert.throws(() => run('const text = "x".repeat(60000); return text.concat(text)'), /Text can have up to 100000 characters/);
 });
