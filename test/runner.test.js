@@ -333,6 +333,22 @@ test('HTTP actions encode values for where they are used', async () => {
   assert.match(missing.failure.message, /empty/);
 });
 
+test('JSON body references track escaped quotes and multiple string contexts', async () => {
+  const body = '{"a":"escaped \\"{{feedback.value}}","b":{{feedback.count}},"c":"{{feedback.value}}/{{feedback.value}}"}';
+  const seen = [];
+  const workflow = [start(), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/', body })];
+  await Runner.runAsync(workflow, JSON.stringify({ value: 'a"b', count: 3 }), {}, effect => { seen.push(effect); return { ok: true, output: 'fine' }; });
+  assert.deepEqual(JSON.parse(seen[0].body), { a: 'escaped "a"b', b: 3, c: 'a"b/a"b' });
+});
+
+test('many empty JSON body references are expanded without rescanning prefixes', async () => {
+  const body = `{"a":"${'{{feedback.missing}}'.repeat(5000)}"}`;
+  const seen = [];
+  const workflow = [start('{}'), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/', body })];
+  await Runner.runAsync(workflow, undefined, {}, effect => { seen.push(effect); return { ok: true, output: 'fine' }; });
+  assert.deepEqual(JSON.parse(seen[0].body), { a: '' });
+});
+
 test('failed steps are retried, then use the error path', () => {
   const call = settings => step('action', 'Call', '', { kind: 'http', url: 'https://a.example/', retries: '2', ...settings });
   const workflow = settings => [start('x'), call(settings), step('action', 'After', 'after'), step('error', 'On error'), step('action', 'Report', '{{error.step}}: {{error.message}}')];

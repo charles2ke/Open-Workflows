@@ -54,8 +54,7 @@
     }
     return value;
   }
-  // Replaces the references in `template`. `encode` turns a value into text for
-  // where it is placed: the text before it is passed as a second argument.
+  // Replaces references, passing the preceding literal to the encoder.
   function fill(template, frame, encode = asText) {
     template = text(template);
     const reference = new RegExp(Schema.REFERENCE.source, Schema.REFERENCE.flags);
@@ -66,8 +65,7 @@
       const literal = template.slice(last, match.index);
       const replacement = text(encode(
         resolve(match[1], frame),
-        template.slice(0, match.index),
-        template.slice(match.index + match[0].length),
+        literal,
       ));
       length += literal.length + replacement.length;
       if (length > MAX_TEXT) throw new StepError('The text is too long after replacing references');
@@ -100,9 +98,15 @@
     return result;
   }
   // Values inside "…" are escaped; elsewhere they are written as JSON.
-  const inJson = (value, before) => {
-    const quotes = before.replace(/\\./g, '').replace(/\{\{[^{}]*\}\}/g, '').split('"').length - 1;
-    return quotes % 2 ? JSON.stringify(asText(value)).slice(1, -1) : JSON.stringify(value ?? null);
+  const jsonEncoder = () => {
+    let quoted = false;
+    return (value, literal) => {
+      for (let i = 0; i < literal.length; i++) {
+        if (literal[i] === '\\' && i + 1 < literal.length && literal[i + 1] !== '\n' && literal[i + 1] !== '\r') i++;
+        else if (literal[i] === '"') quoted = !quoted;
+      }
+      return quoted ? JSON.stringify(asText(value)).slice(1, -1) : JSON.stringify(value ?? null);
+    };
   };
 
   function test(step, frame) {
@@ -147,7 +151,7 @@
     if (step.kind === 'http') {
       if (!Schema.originOf(step.url)) throw new StepError('The address is not a valid web address');
       const isJson = /^\s*[{[]/.test(text(step.body)) && !/^\s*\{\{/.test(step.body);
-      const body = isJson ? fill(step.body, frame, inJson) : fill(step.body, frame);
+      const body = isJson ? fill(step.body, frame, jsonEncoder()) : fill(step.body, frame);
       if (isJson) try { JSON.parse(body); } catch { throw new StepError('The body is not valid JSON'); }
       const method = step.method || 'POST';
       return { ...base, method, url: fillUrl(step.url, frame), body: method === 'GET' ? '' : body, json: isJson, sample: text(step.sample) };
