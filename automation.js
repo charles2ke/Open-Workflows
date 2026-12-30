@@ -324,7 +324,9 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       if (request.method !== 'POST') throw Object.assign(new HttpError(405, 'Method not allowed'), { allow: 'POST' });
       const item = [...published.values()].find(entry => sameSecret(entry.hook, hook[1]) && entry.file.steps[0].start === 'webhook');
       if (!item) throw new HttpError(404, 'Not found');
-      return [202, { run: startRun(item, 'webhook', await readBody(request, MAX_INPUT)) }];
+      const input = await readBody(request, MAX_INPUT);
+      if (published.get(item.id) !== item) throw new HttpError(404, 'Not found');
+      return [202, { run: startRun(item, 'webhook', input) }];
     }
     const [scheme, given] = String(request.headers.authorization || '').split(' ');
     if (scheme.toLowerCase() !== 'bearer' || !given || !sameSecret(given, token)) throw new HttpError(401, 'The automation token is missing or not correct');

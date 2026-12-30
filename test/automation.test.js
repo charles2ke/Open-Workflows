@@ -6,6 +6,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const { createServer } = require('../server');
 const { createAutomation, fromEnvironment } = require('../automation');
 const Integrations = require('../integrations');
@@ -59,7 +60,7 @@ async function withAutomation(run, settings = {}) {
     port = await listen(server);
   };
   try {
-    await run({ call, finished, restart, clock, dataDir, tick: () => automation.tick() });
+    await run({ call, finished, restart, clock, dataDir, automation: () => automation, tick: () => automation.tick() });
   } finally {
     await Promise.all([server.shutdown(1000), automation.stop(50)]);
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -110,6 +111,22 @@ test('a webhook run retries, uses the error path and is recorded with step input
     });
   } finally { api.server.close(); }
 });
+
+test('a webhook upload finishing after unpublish does not start the workflow', () => withAutomation(async ({ call, automation }) => {
+  const published = (await call('PUT', '/api/workflows/orders', file('Orders', [
+    step('trigger', 'Order', 'sample', { start: 'webhook' }),
+    step('action', 'Send', 'sent'),
+  ]))).body;
+  const request = new EventEmitter();
+  request.method = 'POST';
+  request.headers = {};
+  const response = new Promise(resolve => automation().handle(request, `/${published.hook}`, (status, body, headers) => resolve([status, body, headers])));
+  request.emit('data', Buffer.from('order'));
+  assert.equal((await call('DELETE', '/api/workflows/orders')).status, 200);
+  request.emit('end');
+  assert.deepEqual(await response, [404, { error: 'Not found' }, {}]);
+  assert.deepEqual((await call('GET', '/api/runs')).body, []);
+}));
 
 test('scheduled workflows run when due and remember values between runs', () => withAutomation(async ({ call, finished, clock, tick, restart }) => {
   const steps = [step('trigger', 'Morning', 'hello', { start: 'schedule', cron: '0 9 * * *' }), step('action', 'Show', 'Before: {{memory.last}}'), step('memory', 'Keep', 'last')];

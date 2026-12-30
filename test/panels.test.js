@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const Versions = require('../versions');
+const Schema = require('../schema');
 
 const source = fs.readFileSync(require.resolve('../panels'), 'utf8');
 const start = source.indexOf('const AI_SETTING_LABELS =');
@@ -57,4 +58,88 @@ test('AI confirmation shows complete added and removed settings as escaped text'
   assert.match(html, /https:\/\/old\.example/);
   assert.match(html, /https:\/\/new\.example/);
   assert.doesNotMatch(html, /<img src=x>/);
+});
+
+test('workflow rename checks block callers and duplicate names', () => {
+  const start = source.indexOf('const nestedWorkflows =');
+  const end = source.indexOf('\n// Adds an imported file', start);
+  const checks = vm.runInNewContext(`${source.slice(start, end)}\n({ workflowRenameBlocker, workflowNameConflict })`, { Schema });
+  const target = { name: 'Helper', steps: [] };
+  const caller = { name: 'Main', steps: [{ type: 'workflow', config: ' helper ' }] };
+  const unrelated = { name: 'Other', steps: [] };
+  const duplicate = { name: ' helper ', steps: [] };
+  assert.equal(checks.workflowRenameBlocker(target, [target, caller]), caller);
+  assert.equal(checks.workflowRenameBlocker(target, [target, unrelated]), undefined);
+  target.steps.push({ type: 'workflow', config: 'Helper' });
+  assert.equal(checks.workflowRenameBlocker(target, [target]), target);
+  target.steps = [];
+  assert.equal(checks.workflowNameConflict(' helper ', target, [target, duplicate]), duplicate);
+  assert.equal(checks.workflowNameConflict('New name', target, [target, caller]), undefined);
+});
+
+test('a failed completed-run save retains its pending approval details', () => {
+  const start = source.indexOf('function finishRun(');
+  const end = source.indexOf('\nfunction decideRun', start);
+  const run = { id: 'run', status: 'Waiting', waiting: 'Approve?' };
+  const oldDetails = [{ id: 'run', trace: [], more: 0, pending: { steps: [], workflows: [], memory: [], input: '', journal: [{ ok: true }] } }];
+  let details = oldDetails;
+  const writes = [];
+  let saveResult = false;
+  const context = {
+    state: { runs: [run], memory: [] },
+    Memory: { remember: entries => entries },
+    cut: value => value,
+    MAX_TRACE: 100,
+    Schema: { dependencies: () => [] },
+    compactTrace: trace => trace,
+    writeRunDetails: entries => { writes.push(entries); details = entries; return true; },
+    readRunDetails: () => details,
+    trimRunHistory: runs => runs,
+    save: () => saveResult,
+    dropRunDetails: () => { details = []; },
+    currentView: '',
+    render() {},
+    toast() {},
+    NOT_SAVED: 'Not saved',
+  };
+  const finishRun = vm.runInNewContext(`${source.slice(start, end)}\nfinishRun`, context);
+  const completed = { status: 'Completed', steps: [], output: 'done', trace: [], remembered: [], journal: [] };
+  const snapshot = { steps: [], workflows: [], memory: [], input: '' };
+  finishRun(run, completed, snapshot);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0], oldDetails);
+  assert.equal(details, oldDetails);
+  assert.equal(run.status, 'Waiting');
+  assert.equal(run.waiting, 'Approve?');
+  saveResult = true;
+  finishRun(run, completed, snapshot);
+  assert.equal(writes.length, 2);
+  assert.equal(Object.hasOwn(details[0], 'pending'), false);
+});
+
+test('a failed initial preview save removes its placeholder run', () => {
+  const start = source.indexOf('function finishRun(');
+  const end = source.indexOf('\nfunction decideRun', start);
+  const run = { id: 'new-run', name: 'Preview' };
+  const state = { runs: [run], memory: [] };
+  const context = {
+    state,
+    Memory: { remember: entries => entries },
+    cut: value => value,
+    MAX_TRACE: 100,
+    Schema: { dependencies: () => [] },
+    compactTrace: trace => trace,
+    writeRunDetails: () => true,
+    readRunDetails: () => [],
+    trimRunHistory: runs => runs,
+    save: () => false,
+    dropRunDetails() {},
+    currentView: '',
+    render() {},
+    toast() {},
+    NOT_SAVED: 'Not saved',
+  };
+  const finishRun = vm.runInNewContext(`${source.slice(start, end)}\nfinishRun`, context);
+  finishRun(run, { status: 'Completed', steps: [], output: 'done', trace: [], remembered: [], journal: [] }, { steps: [], workflows: [], memory: [], input: '' });
+  assert.deepEqual(state.runs, []);
 });

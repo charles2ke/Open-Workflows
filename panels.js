@@ -130,6 +130,18 @@ function switchTo(next, { keep = true, add = [] } = {}) {
   return true;
 }
 const uniqueName = name => Schema.mergeImport({ name, tags: [], steps: [], workflows: [] }, allWorkflows()).workflow.name;
+const nestedWorkflows = workflows => {
+  const found = [];
+  const add = items => (items || []).forEach(item => {
+    if (found.includes(item)) return;
+    found.push(item);
+    add(item.workflows);
+  });
+  add(workflows);
+  return found;
+};
+const workflowRenameBlocker = (workflow, workflows) => nestedWorkflows(workflows).find(item => item.steps?.some(step => step.type === 'workflow' && Schema.sameName(step.config, workflow.name)));
+const workflowNameConflict = (name, workflow, workflows) => nestedWorkflows(workflows).find(item => item !== workflow && Schema.sameName(item.name, name));
 // Adds an imported file or template to the library and opens it.
 function addImported(imported) {
   syncStorage({ adopt: true });
@@ -206,7 +218,12 @@ async function libraryAction(action, item) {
       syncStorage({ adopt: true });
       item = allWorkflows().find(workflow => workflow.id === item.id);
       if (!item) { $('#modal').close(); renderLibraryList(); toast('This workflow was deleted in another tab'); return; }
-      if (allWorkflows().some(workflow => workflow !== item && Schema.sameName(workflow.name, name))) { toast('Another workflow already has this name'); return; }
+      const workflows = allWorkflows();
+      if (workflowNameConflict(name, item, workflows)) { toast('Another workflow already has this name'); return; }
+      if (!Schema.sameName(name, item.name)) {
+        const caller = workflowRenameBlocker(item, workflows);
+        if (caller) { toast(`Cannot rename this workflow while “${caller.name}” calls it`); return; }
+      }
       item.name = name;
       item.tags = Schema.cleanTags($('#library-tags').value.split(','));
       if (item === state) changed();
@@ -291,6 +308,10 @@ function runWorkflow(input) {
   finishRun(run, result, { ...snapshot, input: text });
 }
 function finishRun(run, result, snapshot) {
+  const previousRun = { ...run };
+  const previousRuns = state.runs;
+  const previousMemory = state.memory;
+  const previousDetails = previousRun.status === 'Waiting' ? readRunDetails() : null;
   Object.assign(run, { status: result.status, steps: result.steps, output: cut(result.output), ...(result.failure ? { failure: `${result.failure.step}: ${result.failure.message}` } : {}) });
   const waiting = result.status === 'Waiting';
   if (waiting) run.waiting = result.waiting.message;
@@ -300,9 +321,10 @@ function finishRun(run, result, snapshot) {
   }
   const calls = new Set(Schema.dependencies(snapshot.steps, snapshot.workflows));
   const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal } } : {}) };
-  const kept = writeRunDetails([details, ...readRunDetails().filter(entry => entry.id !== run.id)]);
+  let kept = true;
   // Without its details, a waiting run could never continue.
-  const lost = waiting && readRunDetails().find(entry => entry.id === run.id)?.pending?.journal.length !== result.journal.length;
+  const keptDetails = () => writeRunDetails([details, ...readRunDetails().filter(entry => entry.id !== run.id)]);
+  const lost = waiting && (kept = keptDetails(), readRunDetails().find(entry => entry.id === run.id)?.pending?.journal.length !== result.journal.length);
   if (lost) {
     delete run.waiting;
     Object.assign(run, { status: 'Failed', failure: 'Browser storage is full, so this run could not wait for approval' });
@@ -310,8 +332,17 @@ function finishRun(run, result, snapshot) {
   }
   state.runs = trimRunHistory(state.runs);
   const saved = save();
+  if (saved && !waiting) kept = keptDetails();
+  if (!saved) {
+    for (const key of Object.keys(run)) delete run[key];
+    Object.assign(run, previousRun);
+    state.runs = previousRun.status === undefined ? previousRuns.filter(item => item !== run) : previousRuns;
+    state.memory = previousMemory;
+    if (previousDetails) writeRunDetails(previousDetails);
+  }
+  if (!saved && waiting && !previousDetails) dropRunDetails([run]);
   currentView = 'activity'; render();
-  toast(!saved ? 'Preview finished, but changes were not saved.' : lost ? `${run.failure}.` : waiting ? 'The run is waiting for approval' : kept ? 'Local preview finished' : 'Local preview finished. Browser storage is almost full, so some run details were not kept.');
+  toast(!saved ? 'Run changes were not saved; the previous state was restored.' : lost ? `${run.failure}.` : waiting ? 'The run is waiting for approval' : kept ? 'Local preview finished' : 'Local preview finished. Browser storage is almost full, so some run details were not kept.');
 }
 function decideRun(run, approved, note) {
   const pending = readRunDetails().find(entry => entry.id === run.id)?.pending;
@@ -530,6 +561,11 @@ async function askModel(prompt) {
       return at === -1 ? step : { ...step, id: free.splice(at, 1)[0].id };
     });
     const proposal = { name: result.workflow.name, steps };
+    if (workflowNameConflict(proposal.name, state, allWorkflows())) throw new Error('The proposed name is already used by another workflow');
+    if (!Schema.sameName(proposal.name, state.name)) {
+      const caller = workflowRenameBlocker(state, allWorkflows());
+      if (caller) throw new Error(`Cannot rename this workflow while “${caller.name}” calls it`);
+    }
     const diff = Versions.diffWorkflows(state, proposal);
     if (!Versions.hasChanges(diff)) { reply.textContent = 'The AI model suggested no changes.'; return; }
     reply.textContent = `Suggested: ${Versions.summarizeChanges(diff)}.`;

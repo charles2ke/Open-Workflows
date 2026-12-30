@@ -382,6 +382,7 @@ test('approval steps wait and continue without repeating earlier work', async ()
   const waiting = await Runner.runAsync(workflow, 'v1', {}, act);
   assert.equal(waiting.status, 'Waiting');
   assert.deepEqual(waiting.waiting, { step: 'Review', message: 'Ship v1?' });
+
   assert.deepEqual(summary(waiting), ['Start: Done', 'Call: Done', 'Review: Waiting', 'Go: Pending']);
   const approved = await Runner.runAsync(workflow, 'v1', { journal: [...waiting.journal, { ok: true, approved: true, note: 'ok' }] }, act);
   assert.equal(approved.output, 'go: built');
@@ -389,6 +390,18 @@ test('approval steps wait and continue without repeating earlier work', async ()
   const rejected = Runner.runSteps(workflow, 'v1', { approvals: 'ask', journal: [...waiting.journal, { ok: true, approved: false }] });
   assert.equal(rejected.status, 'Rejected');
   assert.equal(Runner.runSteps(workflow, 'v1').status, 'Completed', 'live tests simulate an answer');
+});
+
+test('waiting-run journals stay within the aggregate action-response limit', async () => {
+  const workflow = [start('x'), ...Array.from({ length: 990 }, (_, index) => step('action', `Build ${index}`, '', { kind: 'http', url: 'https://a.example/', retries: '1', onError: 'continue' })), step('approval', 'Review', 'Approve?')];
+  let calls = 0;
+  const act = async () => { calls++; return { ok: true, output: '', fields: { data: 'x'.repeat(100000) } }; };
+  const waiting = await Runner.runAsync(workflow, undefined, {}, act);
+  assert.equal(waiting.status, 'Waiting');
+  assert.ok(JSON.stringify(waiting.journal).length <= 256000);
+  const resumed = await Runner.runAsync(workflow, undefined, { journal: [...waiting.journal, { ok: true, approved: true, note: '' }] }, act);
+  assert.equal(resumed.status, 'Completed');
+  assert.equal(calls, 990, 'resuming reuses the bounded responses instead of repeating actions');
 });
 
 test('sub-workflows return their output', () => {

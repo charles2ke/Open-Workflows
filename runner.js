@@ -10,6 +10,9 @@
   const MAX_ITEMS = 100;
   const MAX_EXECUTED = 1000;
   const MAX_TEXT = 100000;
+  const MAX_JOURNAL = 256000;
+  const JOURNAL_FALLBACK = { retry: false };
+  const JOURNAL_RESERVE = MAX_EXECUTED * (Schema.MAX_RETRIES * 2 + 1) * JSON.stringify(JOURNAL_FALLBACK).length;
   const MAX_CALL_DEPTH = 5;
   const MAX_WAIT_SECONDS = 3600;
   const list = value => (Array.isArray(value) ? value : []);
@@ -385,6 +388,15 @@
     return { context, run: execute(list(steps), input, context) };
   }
   const finish = (result, context, journal) => ({ ...result, memory: context.memory, remembered: context.remembered, journal });
+  const appendJournal = (journal, reply, size) => {
+    let length = JSON.stringify(reply).length;
+    if (size + length > MAX_JOURNAL - JOURNAL_RESERVE) {
+      reply = JOURNAL_FALLBACK;
+      length = JSON.stringify(reply).length;
+    }
+    journal.push(reply);
+    return [reply, size + length];
+  };
 
   // Previews a workflow: runs the steps and records what each one produced.
   // Actions are simulated, nothing is sent. When `input` is a string it replaces
@@ -405,12 +417,13 @@
     const { context, run } = start(steps, input, options);
     const known = list(options.journal);
     const journal = [];
+    let journalSize = 0;
     let next = run.next();
     while (!next.done) {
       const effect = next.value;
       if (effect === TURN) { next = run.next(); continue; }
-      const reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
-      if (!reply.waiting) journal.push(reply);
+      let reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
+      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, reply, journalSize);
       next = run.next(reply);
     }
     return finish(next.value, context, journal);
@@ -423,12 +436,13 @@
     const { context, run } = start(steps, input, options);
     const known = list(options.journal);
     const journal = [];
+    let journalSize = 0;
     let next = run.next();
     while (!next.done) {
       const effect = next.value;
       if (effect === TURN) { await new Promise(done => setTimeout(done, 0)); next = run.next(); continue; }
-      const reply = known[journal.length] || (effect.type === 'approval' ? { waiting: true } : await act(effect));
-      if (!reply.waiting) journal.push(reply);
+      let reply = known[journal.length] || (effect.type === 'approval' ? { waiting: true } : await act(effect));
+      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, reply, journalSize);
       next = run.next(reply);
     }
     return finish(next.value, context, journal);
