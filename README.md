@@ -1,5 +1,7 @@
 # Open Workflows
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-charles2ke-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/charles2ke)
+
 A browser-based workflow studio for exploring how to automate repetitive tasks.
 
 ![Workflow editor with the canvas and step details panel](docs/screenshots/editor.png)
