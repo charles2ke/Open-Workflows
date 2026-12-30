@@ -577,7 +577,7 @@
     const getMember = (object, key) => {
       charge(1);
       if (object === undefined || object === null) fail(`Cannot read “${str(key)}” of ${object}`, line);
-      const property = String(plain(key));
+      const property = String(boundedPlain(key));
       if (typeof object === 'string') {
         if (property === 'length') return object.length;
         if (/^\d+$/.test(property)) return object[property];
@@ -595,7 +595,7 @@
       return isRecord(object) && Object.hasOwn(object, property) ? object[property] : undefined;
     };
     const setMember = (object, key, value) => {
-      const property = String(plain(key));
+      const property = String(boundedPlain(key));
       if (Array.isArray(object)) {
         if (!/^\d+$/.test(property) || Number(property) > object.length || Number(property) >= MAX_LIST) fail(`Cannot set “${property}” of a list`, line);
         object[property] = value;

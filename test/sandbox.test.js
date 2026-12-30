@@ -96,6 +96,14 @@ test('copying long object keys counts against the work budget', () => {
   assert.throws(() => run('return values', { values: Array(200).fill(value) }), /too much work/);
 });
 
+test('computed property reads and writes count key length as work', () => {
+  for (const expression of ['a[key]', 'a[key] = 1', 'text[key]']) {
+    const code = `const key = "0".repeat(100000); const a = []; const text = "a"; for (let i = 0; i < 10; i++) ${expression}; return 1`;
+    assert.throws(() => Sandbox.run(code, {}, { maxOps: 8000 }), /too much work/, expression);
+  }
+  assert.deepEqual(run('const a = [1]; const o = {}; a["0"] = 2; o["key"] = a[0]; return [o.key, "abc"["1"]]'), [2, 'b']);
+});
+
 test('copying error messages counts against the work budget', () => {
   assert.deepEqual(run('return [new Error("hello")]'), ['hello']);
   assert.throws(() => run('const error = new Error("x".repeat(100000)); const values = []; for (let i = 0; i < 1000; i++) values.push(error); return values'), /too much work/);
