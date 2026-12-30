@@ -54,7 +54,7 @@ containers or on Kubernetes behind a load balancer (see
 
 ## Run locally
 
-Requires Node.js 18 or newer. From the repository directory, run:
+Requires Node.js 22 or newer. From the repository directory, run:
 
 ```sh
 npm start
@@ -120,16 +120,28 @@ docker run --rm -p 3000:3000 --read-only --cap-drop ALL open-workflows
 ```
 
 The [`Dockerfile`](Dockerfile) copies only the page files, `server.js` and
-`package.json` into the official `node:24-alpine` image, runs as the
+`package.json` into the official `node:26-alpine` image, runs as the
 unprivileged `node` user and checks `/readyz` with a Docker `HEALTHCHECK`. The
 server writes nothing to disk, so the container works with a read-only file
 system. The [Container](.github/workflows/container.yml) workflow builds the
 image and smoke-tests it (health check, page, metrics and a clean stop) for
 every pull request. Docker Hub often rate-limits shared CI runners, so the
 workflow builds from the same official image through Google's mirror
-(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:24-alpine`); you can pass
-that build argument locally too. On every push to `main` it also publishes the image to
+(`--build-arg NODE_IMAGE=mirror.gcr.io/library/node:26-alpine`); you can pass
+that build argument locally too. On every push to `main` and on a weekly
+schedule, it pulls the current base, tests and publishes the image to
 `ghcr.io/charles2ke/open-workflows`, tagged with the commit SHA and `latest`.
+Both tags can be overwritten by rebuilds. For reproducible deployments and
+rollbacks, use the published package digest
+(`ghcr.io/charles2ke/open-workflows@sha256:...`) instead. To roll out a
+refreshed base image, select the digest from the latest successful Container
+run in GitHub Packages and update the deployment's image reference to that
+digest; deployments pinned to an older digest do not update automatically.
+GitHub automatically disables scheduled workflows in public repositories after
+60 days without repository activity, so the weekly refresh can stop during
+inactivity. If that happens, open **Actions → Container**, enable the workflow
+if GitHub disabled it, then choose **Run workflow** to refresh the image
+manually. A push to `main` also runs the workflow.
 
 ### Kubernetes
 
@@ -157,7 +169,8 @@ The GHCR package is private by default. Before deploying, either make
 for the namespace so the cluster can pull it.
 
 To deploy a specific image, change `images` in
-`deploy/kubernetes/kustomization.yaml` (for example to a commit SHA tag). Add
+`deploy/kubernetes/kustomization.yaml` to replace `newTag` with the published
+`digest: sha256:...`. Add
 an Ingress or Gateway for your cluster to expose the Service outside it. Each
 pod runs one process (`WEB_CONCURRENCY=1`); scale with replicas rather than
 workers. `KEEP_ALIVE_TIMEOUT_MS` is set to 65000, above the 60-second idle
@@ -172,9 +185,28 @@ npm test
 ```
 
 Uses Node's built-in test runner. The [CI](.github/workflows/ci.yml) workflow
-runs the tests and the benchmark on Node.js 18, 20, 22 and 24, and the
-[UI benchmark](#ui-benchmark) on Node.js 24, for every pull request and every
+runs the tests and the benchmark on Node.js 22, 24 and 26, and the
+[UI benchmark](#ui-benchmark) on Node.js 26, for every pull request and every
 push to `main`.
+
+## Production readiness
+
+| Checklist item | Status |
+| --- | --- |
+| Dependencies current and vulnerabilities resolved | The app has no npm runtime dependencies. Dependabot monitors GitHub Actions and npm development dependencies; CodeQL scanning runs on pull requests. The container is rebuilt weekly against the current Node base. |
+| Dependency versions pinned/locked | CI actions are pinned to commit SHAs and Playwright is locked in the npm lockfile; Dependabot checks both for updates. Node versions and image tags are maintained manually. |
+| CI build, lint and tests on pull requests | Partial: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No linter is configured. |
+| Core-path coverage; no failing or skipped tests | Done: built-in Node tests cover the workflow logic, persistence/version helpers, HTTP behavior and shutdown. CI fails on test failures; no tests are intentionally skipped. |
+| Secrets management | N/A for application secrets: the app has no credentials. The browser loads Google Fonts without credentials; publishing uses GitHub's `GITHUB_TOKEN` secret. |
+| Authentication, authorization and input validation | N/A for user auth: this static prototype has no accounts, server-side user data or workflow execution endpoint. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
+| Dependency and code scanning | Done: Dependabot checks GitHub Actions and npm manifests; CodeQL scanning is enabled for pull requests. |
+| Observability | Partial: `/healthz`, `/readyz`, and `/metrics` provide health, readiness and Prometheus metrics; the server logs request and worker errors to standard error, but does not use structured logging. |
+| Configuration and environments | Done: supported server environment variables and deployment settings are documented above. The stateless app has no separate environment-specific data or configuration. |
+| Setup, architecture, deployment, contribution, license and security docs | Done: see this README, [CONTRIBUTING.md](CONTRIBUTING.md), [LICENSE](LICENSE), and [SECURITY.md](SECURITY.md). |
+| Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by published image digest instead of mutable tags. |
+| Bit-for-bit reproducible builds | N/A: the app has no compiled artifacts; container builds intentionally track patched upstream Node images and GitHub-hosted runners, so rebuilding a commit is not guaranteed to produce identical bytes. |
+| Timeouts, retries, graceful shutdown and load sanity | Done: the server has request/connection timeouts and graceful shutdown; GitHub Pages retries deployment once; CI runs server and UI benchmarks. |
+| Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data; environments are deployment concerns, and external error tracking could expose browser-local workflow data. The browser does load fonts from Google Fonts. |
 
 ## Benchmark
 
@@ -196,12 +228,11 @@ takes to render the page.
 
 ### UI benchmark
 
-To measure how quickly the studio responds with large workflows, install
-Playwright and Chromium once (they are not saved as dependencies), then run the
-UI benchmark:
+To measure how quickly the studio responds with large workflows, install the
+locked development dependency and Chromium, then run the UI benchmark:
 
 ```sh
-npm install --no-save playwright
+npm ci
 npx playwright install chromium
 npm run bench:ui
 ```
@@ -235,7 +266,7 @@ Settings:
   included) is above this many milliseconds.
 - `CHROME_PATH`: use another Chromium or Chrome executable.
 
-The CI workflow runs the UI benchmark on Node.js 24 with a 100 ms budget, so it
+The CI workflow runs the UI benchmark on Node.js 26 with a 100 ms budget, so it
 fails only on large slowdowns.
 
 Median work time in milliseconds with the CPU slowed down 4×, before and after

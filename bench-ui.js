@@ -2,7 +2,7 @@
 // server.js on a free port, opens the page in headless Chromium with a saved
 // workflow of 50, 100 and 150 steps (plus 100 runs and 30 versions) and times
 // common actions from the moment they start until the next frame is drawn.
-// Requires Playwright: npm install --no-save playwright && npx playwright install chromium
+// Requires Playwright: npm ci && npx playwright install chromium
 const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -16,7 +16,7 @@ let chromium;
 try {
   ({ chromium } = require('playwright'));
 } catch {
-  console.error('Playwright is not installed. Run: npm install --no-save playwright && npx playwright install chromium');
+  console.error('Playwright is not installed. Run: npm ci && npx playwright install chromium');
   process.exit(1);
 }
 

@@ -1,5 +1,5 @@
 # Override with --build-arg NODE_IMAGE=... to pull the same image from a mirror.
-ARG NODE_IMAGE=node:24-alpine
+ARG NODE_IMAGE=node:26-alpine
 FROM ${NODE_IMAGE}
 
 ENV NODE_ENV=production \
