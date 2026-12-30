@@ -222,7 +222,8 @@ several replicas and leaves automation off.
 - **Webhook addresses are secrets.** Anyone who has one can start the workflow.
 - **Outgoing requests.** Private and local addresses are blocked unless
   `ALLOW_PRIVATE_NETWORK` is on, redirects are not followed, and an HTTP
-  credential is only sent to the server address saved with it.
+  credential is only sent to the server address saved with it. Referenced URL
+  path segments must not resolve to an empty value, `.` or `..`.
 - **Run data is not encrypted.** Inputs and outputs are stored as plain JSON in
   `DATA_DIR`; protect the folder.
 - **Code steps** run in an interpreter that can reach only the workflow's

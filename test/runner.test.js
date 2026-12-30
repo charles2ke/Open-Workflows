@@ -248,6 +248,26 @@ test('sub-workflow conditions that stop also stop their caller', () => {
   assert.equal(result.trace[2].status, 'Skipped');
 });
 
+test('a rejected sub-workflow cannot continue through caller error handling', () => {
+  const helper = { name: 'Helper', steps: [start(), step('approval', 'Review', 'Approve?', { preview: 'fail' })] };
+  for (const [settings, withErrorPath] of [[{ onError: 'continue' }, false], [{}, true]]) {
+    const workflow = [
+      start(),
+      step('workflow', 'Call', 'helper', settings),
+      step('action', 'After', 'after'),
+      ...(withErrorPath ? [step('error', 'On error'), step('action', 'Report', 'report')] : []),
+    ];
+    const result = Runner.runSteps(workflow, undefined, { workflows: [helper] });
+    assert.equal(result.status, 'Rejected');
+    assert.equal(result.trace[1].status, 'Rejected');
+    assert.equal(result.trace[1].children[1].status, 'Rejected');
+    assert.equal(result.trace[2].status, 'Skipped');
+    if (withErrorPath) {
+      assert.deepEqual(result.trace.slice(3).map(item => item.status), ['Skipped', 'Skipped']);
+    }
+  }
+});
+
 test('HTTP URL references reject path dot segments but allow query values', () => {
   const path = [start('..'), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/users/{{feedback}}/send' })];
   const rejected = Runner.runSteps(path);
@@ -284,6 +304,23 @@ test('HTTP URL references reject path dot segments but allow query values', () =
   }
 });
 
+test('HTTP URL references reject empty path segments but allow empty query values', () => {
+  for (const input of ['{}', '{"id":""}']) {
+    const result = Runner.runSteps([
+      start(input),
+      step('action', 'Delete', '', { kind: 'http', method: 'DELETE', url: 'https://a.example/items/{{feedback.id}}' }),
+    ]);
+    assert.equal(result.status, 'Failed', input);
+    assert.match(result.failure.message, /empty/);
+  }
+
+  const query = Runner.runSteps([
+    start('{}'),
+    step('action', 'Call', '', { kind: 'http', url: 'https://a.example/items?id={{feedback.id}}' }),
+  ]);
+  assert.equal(query.status, 'Completed');
+});
+
 test('HTTP actions encode values for where they are used', async () => {
   const seen = [];
   const workflow = [start(), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/{{feedback.name}}?q={{feedback.name}}', body: '{"name": "{{feedback.name}}", "n": {{feedback.n}}, "all": {{feedback}}}' })];
@@ -291,7 +328,9 @@ test('HTTP actions encode values for where they are used', async () => {
   await Runner.runAsync(workflow, input, {}, effect => { seen.push(effect); return { ok: true, output: 'fine' }; });
   assert.equal(seen[0].url, 'https://a.example/a%22%2F..%2Fb%26c?q=a%22%2F..%2Fb%26c');
   assert.deepEqual(JSON.parse(seen[0].body), { name: 'a"/../b&c', n: 3, all: input });
-  assert.match(Runner.runSteps(workflow, 'plain').status, /Completed/);
+  const missing = Runner.runSteps(workflow, 'plain');
+  assert.equal(missing.status, 'Failed');
+  assert.match(missing.failure.message, /empty/);
 });
 
 test('failed steps are retried, then use the error path', () => {

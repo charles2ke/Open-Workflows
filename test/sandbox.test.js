@@ -88,6 +88,11 @@ test('copying long object keys counts against the work budget', () => {
   assert.throws(() => run('return values', { values: Array(200).fill(value) }), /too much work/);
 });
 
+test('copying error messages counts against the work budget', () => {
+  assert.deepEqual(run('return [new Error("hello")]'), ['hello']);
+  assert.throws(() => run('const error = new Error("x".repeat(100000)); const values = []; for (let i = 0; i < 1000; i++) values.push(error); return values'), /too much work/);
+});
+
 test('string concatenation checks its size before constructing the result', () => {
   assert.throws(() => run('const text = "x".repeat(60000); return text.concat(text)'), /Text can have up to 100000 characters/);
 });

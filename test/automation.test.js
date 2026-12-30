@@ -211,6 +211,44 @@ test('runs interrupted by a stop are reported and not repeated', () => withAutom
   assert.match(result.failure.message, /server stopped/);
 }));
 
+test('runs remain queued until a failure is persisted', async () => {
+  let release;
+  let signalStarted;
+  let signalSaveFailure;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+  const saveFailed = new Promise(resolve => { signalSaveFailure = resolve; });
+  let requestCount = 0;
+  const api = http.createServer((request, response) => {
+    if (++requestCount === 1) {
+      release = () => response.end('first');
+      signalStarted();
+    } else response.end('later');
+  });
+  const port = await listen(api);
+  try {
+    await withAutomation(async ({ call, finished, restart, dataDir }) => {
+      await call('PUT', '/api/workflows/slow', file('Slow', [
+        step('trigger', 'Start', 'x'),
+        step('action', 'Call', '', { kind: 'http', url: `http://127.0.0.1:${port}/` }),
+      ]));
+      const first = (await call('POST', '/api/workflows/slow/run', {})).body.run;
+      await started;
+      const second = (await call('POST', '/api/workflows/slow/run', {})).body.run;
+      fs.mkdirSync(path.join(dataDir, 'runs', `${second}.json.tmp`));
+      release();
+      await finished(first);
+      await saveFailed;
+
+      assert.equal((await call('GET', '/api/runs')).body.find(run => run.id === second).status, 'Queued');
+      assert.equal((await call('GET', `/api/runs/${second}`)).body.status, 'Queued');
+
+      fs.rmSync(path.join(dataDir, 'runs', `${second}.json.tmp`), { recursive: true, force: true });
+      await restart();
+      assert.equal((await finished(second)).status, 'Completed');
+    }, { log: { error(message) { if (message === 'Automation run could not be saved:') signalSaveFailure(); } } });
+  } finally { release?.(); api.close(); }
+});
+
 test('accepted runs that had not started are started after a restart', () => withAutomation(async ({ call, finished, restart }) => {
   await call('PUT', '/api/workflows/slow', file('Slow', [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: 'http://127.0.0.1:1/', retries: '1', retryDelay: '1' }), step('error', 'Problem'), step('action', 'Tell', 'Told')]));
   const { body: { run: first } } = await call('POST', '/api/workflows/slow/run', {});

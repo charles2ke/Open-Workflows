@@ -208,8 +208,9 @@
   // else that is stored with a workflow (runs, memory) can end up in a file.
   const cleanTags = tags => [...new Map(list(tags).map(tag => text(tag).trim().replace(/\s+/g, ' ').slice(0, MAX_TAG)).filter(Boolean).map(tag => [tag.toLowerCase(), tag])).values()].slice(0, MAX_TAGS);
   function exportStep(step) {
-    const result = { type: step.type, name: text(step.name), description: text(step.description), config: text(step.config) };
-    for (const { key } of allFields(step.type)) if (step[key] !== undefined && step[key] !== '') result[key] = text(step[key]);
+    const result = { type: step.type, name: text(step.name), description: text(step.description), config: step.type === 'action' && remote(step) ? '' : text(step.config) };
+    const fields = step.type === 'action' ? fieldsOf(step) : allFields(step.type);
+    for (const { key } of fields) if (step[key] !== undefined && step[key] !== '') result[key] = text(step[key]);
     return result;
   }
   // The workflows `steps` call, directly or through others.

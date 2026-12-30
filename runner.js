@@ -90,9 +90,12 @@
     const templateSegments = beforeQuery(maskedTemplate).split(/[\\/]/);
     const result = fill(template, frame, inUrl);
     const resultSegments = beforeQuery(result).split(/[\\/]/);
-    if (templateSegments.some((segment, index) =>
-      segment.includes(referenceMarker) && ['.', '..'].includes(resultSegments[index]?.replace(/%2e/gi, '.')))) {
-      throw new StepError('A URL path value cannot be a dot segment');
+    if (templateSegments.some((segment, index) => {
+      if (!segment.includes(referenceMarker)) return false;
+      const resultSegment = resultSegments[index];
+      return resultSegment === '' || ['.', '..'].includes(resultSegment?.replace(/%2e/gi, '.'));
+    })) {
+      throw new StepError('A URL path value cannot be empty or a dot segment');
     }
     return result;
   }
@@ -212,7 +215,8 @@
       if (frame.depth >= MAX_CALL_DEPTH) throw new StepError(`Workflows can call each other up to ${MAX_CALL_DEPTH} levels deep`);
       const result = yield* execute(list(workflow.steps), text(step.input).trim() ? fill(step.input, frame) : input, context, frame.depth + 1);
       if (result.status === 'Waiting') throw new Halt('Waiting', null, { waiting: result.waiting, children: result.trace });
-      if (result.error || ['Failed', 'Rejected'].includes(result.status)) throw Object.assign(new StepError(`“${text(workflow.name)}”: ${result.error || (result.failure ? `${result.failure.step}: ${result.failure.message}` : 'the approval was rejected')}`, Boolean(result.failure?.retry)), { children: result.trace });
+      if (result.status === 'Rejected') return { status: 'Rejected', output: result.output, children: result.trace };
+      if (result.error || result.status === 'Failed') throw Object.assign(new StepError(`“${text(workflow.name)}”: ${result.error || (result.failure ? `${result.failure.step}: ${result.failure.message}` : 'the approval was rejected')}`, Boolean(result.failure?.retry)), { children: result.trace });
       if (result.status === 'Stopped') return { status: 'Stopped', output: result.output, children: result.trace };
       return { output: result.output, children: result.trace };
     }

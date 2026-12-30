@@ -108,6 +108,25 @@ test('an exported workflow gives the same result after import', () => {
   assert.deepEqual(Schema.exportWorkflow(imported, imported.workflows), JSON.parse(file));
 });
 
+test('exports only applicable action settings, including in sub-workflows', () => {
+  const hidden = { url: 'https://example.com/hidden-token', body: 'hidden body', method: 'PUT', to: 'hidden recipient', subject: 'hidden subject', message: 'hidden message', credential: 'hidden credential', sample: 'hidden sample', preview: 'fail', retries: '2', retryDelay: '3' };
+  const local = step('action', 'Local', 'visible output', { ...hidden, saveAs: 'local_result', onError: 'continue' });
+  const http = step('action', 'HTTP', 'hidden config', { ...hidden, kind: 'http', url: 'https://example.com/active', body: 'active body', credential: 'active credential', sample: 'active sample', preview: 'fail_once' });
+  const email = step('action', 'Email', '', { ...hidden, kind: 'email', to: 'active recipient', subject: 'active subject', message: 'active message', credential: 'active credential', retries: '0' });
+  const helper = { name: 'Helper', steps: [step('trigger', 'In'), local, http, email] };
+  const exported = Schema.exportWorkflow({ name: 'Main', steps: [step('trigger', 'Start'), local, step('workflow', 'Call', 'Helper')] }, [helper]);
+  const [exportedLocal, exportedHttp, exportedEmail] = exported.workflows[0].steps.slice(1);
+  assert.deepEqual(exported.steps[1], { type: 'action', name: 'Local', description: '', config: 'visible output', saveAs: 'local_result', onError: 'continue' });
+  assert.deepEqual(exportedLocal, exported.steps[1]);
+  assert.deepEqual(exportedHttp, { type: 'action', name: 'HTTP', description: '', config: '', kind: 'http', method: 'PUT', url: 'https://example.com/active', body: 'active body', credential: 'active credential', sample: 'active sample', preview: 'fail_once', retries: '2', retryDelay: '3' });
+  assert.deepEqual(exportedEmail, { type: 'action', name: 'Email', description: '', config: '', kind: 'email', to: 'active recipient', subject: 'active subject', message: 'active message', credential: 'active credential', preview: 'fail', retries: '0' });
+  assert.doesNotMatch(JSON.stringify(exported), /hidden/);
+  const imported = Schema.importWorkflow(exported);
+  assert.deepEqual(Schema.exportWorkflow(imported, imported.workflows), exported);
+  const outputs = result => result.trace.map(item => [item.status, item.output]);
+  assert.deepEqual(outputs(Runner.runSteps(imported.steps, 'input', { workflows: imported.workflows })), outputs(Runner.runSteps([{ ...step('trigger', 'Start') }, local, step('workflow', 'Call', 'Helper')], 'input', { workflows: [helper] })));
+});
+
 test('exports no more sub-workflows than import accepts', () => {
   const dependencies = count => Array.from({ length: count }, (_, index) => ({
     name: `Helper ${index}`,

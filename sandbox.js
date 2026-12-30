@@ -403,7 +403,7 @@
       if (depth > MAX_NESTING) fail('Data is nested too deeply', line);
       if (typeof value === 'string') return sized(value);
       if (isPrimitive(value)) return value;
-      if (value instanceof Thrown) return value.message;
+      if (value instanceof Thrown) return sized(value.message);
       if (value instanceof Callable) fail('Functions cannot be used as data', line);
       if (Array.isArray(value)) return value.map(item => copyOut(item, depth + 1));
       return Object.fromEntries(Object.entries(value).map(([key, item]) => {

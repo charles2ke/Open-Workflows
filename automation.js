@@ -139,10 +139,10 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
 
   async function execute(run) {
     run.status = 'Running';
-    runs.set(run.id, summaryOf(run));
     let result;
     try {
       saveRun(run);
+      runs.set(run.id, summaryOf(run));
       const { steps, workflows, memory } = run.snapshot;
       const act = effect => (effect.type === 'wait' ? new Promise(resolve => { setTimeout(() => resolve({ ok: true }), effect.ms).unref(); }) : Integrations.perform(effect, name => vault.get(name), options));
       result = await Runner.runAsync(steps, run.input, { workflows, memory, journal: run.journal, at: run.startedAt }, act);
@@ -184,7 +184,6 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     queues.set(run.workflowId, queue);
     queue.last = queue.last.then(() => { if (stopping) return undefined; prepare(); return execute(run); }).catch(error => {
       log.error('Automation run could not be saved:', error);
-      runs.set(run.id, { ...summaryOf(run), status: 'Failed', failure: { step: '', message: 'The run could not be saved' } });
     }).finally(() => { if (--queue.length === 0) queues.delete(run.workflowId); });
   }
   function startRun(item, trigger, input) {

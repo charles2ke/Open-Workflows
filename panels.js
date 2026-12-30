@@ -466,6 +466,49 @@ function updateAssistant() {
   $('#assistant-ai').hidden = !available;
   if (!available) $('#use-ai').checked = false;
 }
+const AI_SETTING_LABELS = {
+  type: 'Step type', name: 'Step name', description: 'Description', config: 'Instructions',
+  kind: 'Action', method: 'Method', url: 'Destination URL', body: 'Request body',
+  to: 'Recipient', subject: 'Subject', message: 'Message', credential: 'Credential',
+  start: 'Trigger', cron: 'Schedule', left: 'Value to check', operator: 'Condition',
+  right: 'Compare with', otherwise: 'Branch behavior', saveAs: 'Save output as',
+  retries: 'Retries', retryDelay: 'Retry delay', onError: 'Error handling',
+  preview: 'Preview behavior', input: 'Input',
+};
+function aiChangeDetails(before, after) {
+  const rows = [];
+  const value = item => item === undefined ? '<em>Not set</em>' :
+    `<pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0">${escapeHTML(item === null || item === '' ? '(empty)' : String(item))}</pre>`;
+  const row = (label, oldValue, newValue) => `<tr><th scope="row">${escapeHTML(label)}</th><td>${value(oldValue)}</td><td>${value(newValue)}</td></tr>`;
+  const table = (step, changes, oldStep, newStep) => {
+    const body = changes.map(key => row(
+      key === 'config' && (oldStep?.type === 'code' || newStep?.type === 'code') ? 'Code' : AI_SETTING_LABELS[key] || key.replace(/[A-Z]/g, letter => ` ${letter}`).replace(/^./, letter => letter.toUpperCase()),
+      oldStep?.[key], newStep?.[key],
+    )).join('');
+    return `<section><h4>${escapeHTML(step)}</h4><table class="ai-change-table"><thead><tr><th>Setting</th><th>Current</th><th>Proposed</th></tr></thead><tbody>${body}</tbody></table></section>`;
+  };
+  if (before.name !== after.name) {
+    rows.push(`<section><h4>Workflow</h4><table class="ai-change-table"><thead><tr><th>Setting</th><th>Current</th><th>Proposed</th></tr></thead><tbody>${row('Workflow name', before.name, after.name)}</tbody></table></section>`);
+  }
+
+  const oldSteps = new Map(before.steps.map(step => [step.id, step]));
+  const newSteps = new Map(after.steps.map(step => [step.id, step]));
+  for (const step of after.steps) {
+    const oldStep = oldSteps.get(step.id);
+    if (!oldStep) {
+      rows.push(table(`Added step: ${step.name}`, Object.keys(step).filter(key => key !== 'id'), undefined, step));
+      continue;
+    }
+    const keys = [...new Set([...Object.keys(oldStep), ...Object.keys(step)])]
+      .filter(key => key !== 'id' && (oldStep[key] ?? '') !== (step[key] ?? ''));
+    if (keys.length) rows.push(table(`Edited step: ${step.name}`, keys, oldStep, step));
+  }
+  for (const step of before.steps) {
+    if (!newSteps.has(step.id)) rows.push(table(`Removed step: ${step.name}`, Object.keys(step).filter(key => key !== 'id'), step, undefined));
+  }
+  if (Versions.diffWorkflows(before, after).reordered) rows.push('<p>Step order changed.</p>');
+  return `<div class="ai-change-details"><p>Review every changed setting before applying:</p>${rows.join('')}</div>`;
+}
 // Asks the server's model for a changed workflow and shows the difference.
 // Nothing changes until Apply is clicked.
 async function askModel(prompt) {
@@ -490,7 +533,7 @@ async function askModel(prompt) {
     const diff = Versions.diffWorkflows(state, proposal);
     if (!Versions.hasChanges(diff)) { reply.textContent = 'The AI model suggested no changes.'; return; }
     reply.textContent = `Suggested: ${Versions.summarizeChanges(diff)}.`;
-    openModal('Apply these changes?', `<p>Suggested by the AI model. Check the changes before applying them. You can undo them afterwards.</p>${changeDetails(diff, proposal.name)}<div class="embed-actions"><button class="button secondary" id="ai-cancel">Cancel</button><button class="button primary" id="ai-apply">Apply</button></div>`);
+    openModal('Apply these changes?', `<p>Suggested by the AI model. Review the current and proposed settings before applying them. You can undo them afterwards.</p>${aiChangeDetails(state, proposal)}<div class="embed-actions"><button class="button secondary" id="ai-cancel">Cancel</button><button class="button primary" id="ai-apply">Apply</button></div>`);
     $('#ai-cancel').onclick = () => $('#modal').close();
     $('#ai-apply').onclick = () => {
       $('#modal').close();
