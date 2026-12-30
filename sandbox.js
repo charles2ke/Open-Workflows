@@ -428,6 +428,7 @@
     };
     const number = value => { if (!isPrimitive(value)) fail('A number was expected', line); chargeText(value); return Number(value); };
     const plain = value => { if (!isPrimitive(value)) fail('Text or a number was expected', line); return value; };
+    const boundedPlain = value => { chargeText(value); return plain(value); };
     const json = (value, indent) => {
       const data = copyOut(value);
       const space = indent === undefined ? 0 : Math.max(0, Math.floor(Math.min(number(indent) || 0, 10)));
@@ -486,7 +487,7 @@
 
     const fits = length => { if (length > MAX_LIST) fail(`Lists can have up to ${MAX_LIST} items`, line); };
     function callString(text, method, args) {
-      args = args.map(plain);
+      args = args.map(boundedPlain);
       const [first, second] = args;
       // Searching can compare the whole search text at every position.
       if (SEARCHES.has(method)) charge(text.length * Math.min(String(first).length, text.length) / 256);
@@ -568,7 +569,7 @@
       if (method === 'concat') fits(list.length + added(args));
       if (SEARCHES.has(method) && typeof args[0] === 'string') charge(list.length * args[0].length / 256);
       if (['includes', 'indexOf', 'lastIndexOf'].includes(method) && args.length > 1) args[1] = number(args[1]);
-      const result = list[method](...(['concat', 'push', 'unshift', 'includes', 'indexOf', 'lastIndexOf'].includes(method) ? args : args.map((arg, index) => (method === 'splice' && index > 1 ? arg : plain(arg)))));
+      const result = list[method](...(['concat', 'push', 'unshift', 'includes', 'indexOf', 'lastIndexOf'].includes(method) ? args : args.map((arg, index) => (method === 'splice' && index > 1 ? arg : boundedPlain(arg)))));
       sized(list);
       return sized(result);
     }

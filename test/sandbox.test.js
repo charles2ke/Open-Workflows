@@ -82,6 +82,14 @@ test('reading JSON and numbers from long text counts as work', () => {
   assert.equal(run('return JSON.parse(JSON.stringify("x".repeat(90000))).length'), 90000);
 });
 
+test('implicit numeric conversions in text and list methods count as work', () => {
+  for (const expression of ['"a".charAt(s)', '"a".slice(s)', '[1].slice(s)', '[1].splice(s, 0)']) {
+    const code = `const s = "1".repeat(100000); for (let i = 0; i < 10; i++) ${expression}; return 1`;
+    assert.throws(() => Sandbox.run(code, {}, { maxOps: 8000 }), /too much work/, expression);
+  }
+  assert.deepEqual(run('return ["abc".charAt("1"), "abc".slice("1"), [1, 2, 3].slice("1")]'), ['b', 'bc', [2, 3]]);
+});
+
 test('copying long object keys counts against the work budget', () => {
   const key = 'x'.repeat(100000);
   const value = { [key]: 1 };
