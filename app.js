@@ -354,9 +354,10 @@ function renderEditor(focusId) {
     showProblem(layout[index].problem);
     if (field === 'name') $('.detail-type strong').textContent = step.name;
   };
-  let lastField = $('#step-config') || details.querySelector('textarea[data-setting],input[data-setting]');
+  const isReferenceField = element => element?.tagName === 'TEXTAREA' || (element?.tagName === 'INPUT' && ['text', 'search', 'url', 'tel', 'password'].includes(element.type));
+  let lastField = [$('#step-config'), ...details.querySelectorAll('textarea[data-setting],input[data-setting]')].find(isReferenceField);
   const watch = (element, field) => {
-    element.addEventListener('focus', () => { if (field !== 'name' && field !== 'description') lastField = element; });
+    element.addEventListener('focus', () => { if (field !== 'name' && field !== 'description' && isReferenceField(element)) lastField = element; });
     element.addEventListener('input', () => {
       edit(field, element.value);
       // Choosing an option can show or hide other settings.

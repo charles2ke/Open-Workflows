@@ -260,6 +260,11 @@ function openSharedLink() {
 const MAX_DETAILS = 10;
 const MAX_TRACE = 300;
 const MAX_RUN_INPUT = 2000;
+const MAX_SAVED_RUNS = 100;
+function trimRunHistory(runs) {
+  let finished = 0;
+  return runs.filter(run => run.status === 'Waiting' || ++finished <= MAX_SAVED_RUNS);
+}
 function readRunDetails() {
   try { const saved = JSON.parse(localStorage.getItem(RUN_DETAILS_KEY)); return Array.isArray(saved) ? saved.filter(isObject) : []; } catch { return []; }
 }
@@ -281,16 +286,16 @@ function runWorkflow(input) {
   if (result.error) { toast(result.error); return; }
   const text = source ?? state.steps[0].config;
   const run = { id: id(), name: state.name, at: new Date().toISOString(), ...(text.length <= MAX_RUN_INPUT ? { input: text } : {}) };
-  state.runs = [run, ...state.runs].slice(0, 100);
+  state.runs = [run, ...state.runs];
   finishRun(run, result, { ...snapshot, input: text });
 }
 function finishRun(run, result, snapshot) {
-  Object.assign(run, { status: result.status, steps: result.steps, output: result.output, ...(result.failure ? { failure: `${result.failure.step}: ${result.failure.message}` } : {}) });
+  Object.assign(run, { status: result.status, steps: result.steps, output: cut(result.output), ...(result.failure ? { failure: `${result.failure.step}: ${result.failure.message}` } : {}) });
   const waiting = result.status === 'Waiting';
   if (waiting) run.waiting = result.waiting.message;
   else {
     delete run.waiting;
-    for (const { key, value } of [...result.remembered].reverse()) state.memory = Memory.remember(state.memory, key, value);
+    for (const { key, value } of result.remembered) state.memory = Memory.remember(state.memory, key, value);
   }
   const calls = new Set(Schema.dependencies(snapshot.steps, snapshot.workflows));
   const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal } } : {}) };
@@ -302,6 +307,7 @@ function finishRun(run, result, snapshot) {
     Object.assign(run, { status: 'Failed', failure: 'Browser storage is full, so this run could not wait for approval' });
     dropRunDetails([run]);
   }
+  state.runs = trimRunHistory(state.runs);
   const saved = save();
   currentView = 'activity'; render();
   toast(!saved ? 'Preview finished, but changes were not saved.' : lost ? `${run.failure}.` : waiting ? 'The run is waiting for approval' : kept ? 'Local preview finished' : 'Local preview finished. Browser storage is almost full, so some run details were not kept.');
@@ -318,7 +324,7 @@ const childTrace = item => (item.children?.length ? `<details class="child-trace
 const attemptsOf = item => (item.attempts > 1 ? `<p>${item.attempts} tries${item.errors?.length ? ` · ${escapeHTML([...new Set(item.errors)].join(' · '))}` : ''}</p>` : '');
 const traceList = trace => `<ol class="run-trace">${trace.map(item => `<li class="test-step ${traceClass(item.status)}"><div><strong>${escapeHTML(item.name)}</strong> <small class="${TRACE_OK.includes(item.status) ? '' : 'attention'}">${escapeHTML(item.status)}${item.round ? ` · ${escapeHTML(item.round)}` : ''}</small>${['Skipped', 'Pending'].includes(item.status) ? '' : `<p class="debug-input"><span>Input</span> ${escapeHTML(item.input || '—')}</p><p class="debug-input"><span>Output</span> ${escapeHTML(item.output || '—')}</p>${attemptsOf(item)}${childTrace(item)}`}</div></li>`).join('')}</ol>`;
 // A run of this browser (`source` is "local") or of the automation server.
-const runRow = (run, source) => `<div class="list-row run-row" data-run="${escapeHTML(run.id)}" data-source="${source}"><div class="run-main"><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at || run.startedAt))} · ${source === 'server' ? `Started by ${escapeHTML({ webhook: 'webhook', schedule: 'schedule' }[run.trigger] || 'a person')}` : `${run.steps} steps processed`}</p>${run.waiting ? `<p class="run-question">${escapeHTML(run.waiting.message ?? run.waiting)}</p><div class="run-decision"><input class="text-input" aria-label="Note for the decision" placeholder="Note (optional)" maxlength="500"><button class="button primary" data-decide="yes">Approve</button><button class="button secondary" data-decide="no">Reject</button></div>` : `<p>${escapeHTML(run.output)}</p>`}${run.failure ? `<p class="run-failure">${escapeHTML(typeof run.failure === 'string' ? run.failure : [run.failure.step, run.failure.message].filter(Boolean).join(': '))}</p>` : ''}<div class="run-details" hidden></div></div><div class="run-side">${badge(run.status)}<button class="button secondary" data-run-details aria-expanded="false">Details</button>${source === 'local' ? '<button class="button secondary" data-replay>Replay</button>' : ''}</div></div>`;
+const runRow = (run, source) => `<div class="list-row run-row" data-run="${escapeHTML(run.id)}" data-source="${source}"><div class="run-main"><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at || run.startedAt))} · ${source === 'server' ? `Started by ${escapeHTML({ webhook: 'webhook', schedule: 'schedule' }[run.trigger] || 'a person')}` : `${run.steps} steps processed`}</p>${run.status === 'Waiting' ? `<p class="run-question">${escapeHTML((typeof run.waiting === 'string' ? run.waiting : run.waiting?.message) || 'This run is waiting for your decision.')}</p><div class="run-decision"><input class="text-input" aria-label="Note for the decision" placeholder="Note (optional)" maxlength="500"><button class="button primary" data-decide="yes">Approve</button><button class="button secondary" data-decide="no">Reject</button></div>` : `<p>${escapeHTML(run.output)}</p>`}${run.failure ? `<p class="run-failure">${escapeHTML(typeof run.failure === 'string' ? run.failure : [run.failure.step, run.failure.message].filter(Boolean).join(': '))}</p>` : ''}<div class="run-details" hidden></div></div><div class="run-side">${badge(run.status)}<button class="button secondary" data-run-details aria-expanded="false">Details</button>${source === 'local' ? '<button class="button secondary" data-replay>Replay</button>' : ''}</div></div>`;
 function renderActivity() {
   $('#activity-view').innerHTML = `<div class="panel"><h2>Run history</h2><p>Review local workflow previews and their output. Step details are kept for the latest ${MAX_DETAILS} runs.</p><div class="list">${state.runs.length ? state.runs.map(run => runRow(run, 'local')).join('') : '<div class="empty">No runs yet. Run your workflow to see its history here.</div>'}</div></div>${server ? '<div class="panel"><h2>Automation server runs</h2><p>Runs started by webhooks, schedules or a person on the connected server.</p><div class="list" id="server-runs"></div></div>' : ''}`;
   if (server) { shownRuns = null; refreshServerRuns(); }

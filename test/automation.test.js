@@ -153,6 +153,24 @@ test('an approval waits, survives a restart and continues once', async () => {
   } finally { api.server.close(); }
 });
 
+test('unfinished runs stay visible beyond the finished-run history limit', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
+  await call('PUT', '/api/workflows/wait', file('Wait', [step('trigger', 'Start', 'v'), step('approval', 'Review', 'Continue?')]));
+  const waitingId = (await call('POST', '/api/workflows/wait/run', {})).body.run;
+  await finished(waitingId);
+  for (let index = 0; index < 201; index++) {
+    const id = `finished-${index}`;
+    fs.writeFileSync(path.join(dataDir, 'runs', `${id}.json`), JSON.stringify({
+      id, workflowId: 'wait', name: 'Old', trigger: 'manual', status: 'Completed',
+      startedAt: `2026-12-29T10:${String(index % 60).padStart(2, '0')}:${String(Math.floor(index / 60)).padStart(2, '0')}.000Z`,
+      finishedAt: '2026-12-29T11:00:00.000Z', input: '', output: '', waiting: null, failure: null, trace: [],
+    }));
+  }
+  await restart();
+  const listed = (await call('GET', '/api/runs')).body;
+  assert.equal(listed.some(run => run.id === waitingId && run.status === 'Waiting'), true);
+  assert.equal(listed.filter(run => run.status === 'Completed').length, 200);
+}));
+
 test('runs interrupted by a stop are reported and not repeated', () => withAutomation(async ({ call, finished, restart }) => {
   await call('PUT', '/api/workflows/slow', file('Slow', [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: 'http://127.0.0.1:1/', retries: '5', retryDelay: '60' })]));
   const { body: { run } } = await call('POST', '/api/workflows/slow/run', {});
@@ -230,6 +248,51 @@ test('credentials are encrypted, never returned and only sent to their server', 
   } finally { api.server.close(); }
 });
 
+test('failed persistence leaves published workflows and credentials unchanged', async () => {
+  const api = mockApi(() => [200, 'ok']);
+  const port = await listen(api.server);
+  try {
+    await withAutomation(async ({ call, finished, dataDir, clock, tick }) => {
+      const failWrite = async (target, operation) => {
+        const temporary = path.join(dataDir, `${target}.tmp`);
+        fs.mkdirSync(temporary);
+        try { assert.equal((await operation()).status, 500); } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+      };
+      const steps = [step('trigger', 'Start', 'x', { start: 'schedule', cron: '0 9 * * *' })];
+      const workflow = file('Original', steps);
+      assert.equal((await call('PUT', '/api/workflows/w', workflow)).status, 200);
+      const original = (await call('GET', '/api/workflows')).body;
+      const disk = fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8');
+      await failWrite('workflows.json', () => call('PUT', '/api/workflows/w', file('Replacement', steps)));
+      await failWrite('workflows.json', () => call('PUT', '/api/workflows/new', workflow));
+      assert.deepEqual((await call('GET', '/api/workflows')).body, original);
+      clock.now = new Date('2026-12-29T09:00:10Z');
+      await failWrite('workflows.json', () => call('DELETE', '/api/workflows/w'));
+      assert.deepEqual((await call('GET', '/api/workflows')).body, original);
+      assert.equal(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'), disk);
+      tick();
+      const scheduled = (await call('GET', '/api/runs')).body;
+      assert.equal(scheduled.length, 1, 'failed deletion preserves the already-due schedule');
+      await finished(scheduled[0].id);
+
+      const origin = `http://127.0.0.1:${port}`;
+      const credential = value => ({ type: 'http', values: { origin, header: 'X-Key', value } });
+      assert.equal((await call('PUT', '/api/credentials/key', credential('original'))).status, 200);
+      const stored = fs.readFileSync(path.join(dataDir, 'credentials.json'), 'utf8');
+      await failWrite('credentials.json', () => call('PUT', '/api/credentials/key', credential('replacement')));
+      await failWrite('credentials.json', () => call('PUT', '/api/credentials/new', credential('new')));
+      await failWrite('credentials.json', () => call('DELETE', '/api/credentials/key'));
+      assert.deepEqual((await call('GET', '/api/credentials')).body.map(entry => entry.name), ['key']);
+      assert.equal(fs.readFileSync(path.join(dataDir, 'credentials.json'), 'utf8'), stored);
+      const sending = file('Sending', [step('trigger', 'Start', 'x'), step('action', 'Send', '', { kind: 'http', url: origin, credential: 'key' })]);
+      assert.equal((await call('PUT', '/api/workflows/send', sending)).status, 200);
+      const run = (await call('POST', '/api/workflows/send/run', {})).body.run;
+      assert.equal((await finished(run)).status, 'Completed');
+      assert.equal(api.requests[0].headers['x-key'], 'original');
+    });
+  } finally { api.server.close(); }
+});
+
 test('private addresses are blocked unless allowed', async () => {
   for (const address of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.1.1', '172.20.0.1', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::ffff:127.0.0.1', 'fe80::1', 'fd00::1', '2002:7f00:1::', '64:ff9b::7f00:1']) assert.equal(Integrations.isPublicAddress(address), false, address);
   for (const address of ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111']) assert.equal(Integrations.isPublicAddress(address), true, address);
@@ -258,6 +321,20 @@ test('posts Slack messages without revealing the webhook address in errors', asy
     assert.deepEqual(JSON.parse(api.requests[0].body), { text: 'Hi' });
     assert.deepEqual(await post(), { ok: false, error: 'Slack answered 404: no_service', retry: false });
   } finally { api.server.close(); }
+});
+
+test('SMTP rejects cumulative unsolicited data', async () => {
+  const server = net.createServer(socket => {
+    socket.on('error', () => {});
+    for (let index = 0; index < 8000; index++) socket.write('250-continued\r\n');
+    socket.write('250 done\r\n');
+  });
+  const port = await listen(server);
+  try {
+    const credential = () => ({ type: 'email', values: { host: '127.0.0.1', port: String(port), security: 'none', user: '', password: '', from: 'bot@example.com' } });
+    const result = await Integrations.perform({ type: 'email', credential: 'Mail', to: 'a@example.com', subject: 'Test', message: 'Hi' }, credential, { allowPrivate: true, timeout: 500 });
+    assert.equal(result.error, 'The mail server sent too much');
+  } finally { server.close(); }
 });
 
 test('sends email over SMTP and does not repeat a message that was handed over', async () => {
@@ -305,6 +382,7 @@ test('checks credentials before saving them', () => {
   assert.throws(() => check('http', { origin: 'https://a.example', header: 'Host', value: 'x' }), /header name/);
   assert.throws(() => check('http', { origin: 'https://a.example', value: 'x\r\nY: z' }), /not valid/);
   assert.throws(() => check('email', { host: 'mail.example.com', port: '25', security: 'none', user: 'u', password: 'p', from: 'a@b.example' }), /only be used with encryption/);
+  assert.equal(check('email', { host: 'mail.example.com', port: '25', security: 'tls', password: '  secret  ', from: 'a@b.example' }).password, '  secret  ');
   assert.throws(() => check('constructor', {}), /not known/);
 });
 

@@ -73,6 +73,16 @@ test('reading JSON and numbers from long text counts as work', () => {
   assert.equal(run('return JSON.parse(JSON.stringify("x".repeat(90000))).length'), 90000);
 });
 
+test('copying long object keys counts against the work budget', () => {
+  const key = 'x'.repeat(100000);
+  const value = { [key]: 1 };
+  assert.throws(() => run('return values', { values: Array(200).fill(value) }), /too much work/);
+});
+
+test('string concatenation checks its size before constructing the result', () => {
+  assert.throws(() => run('const text = "x".repeat(60000); return text.concat(text)'), /Text can have up to 100000 characters/);
+});
+
 test('patterns match like regular expressions, ignoring case', () => {
   for (const [pattern, text, expected] of [['^a+b$', 'AAB', true], ['\\bfoo\\b', 'a foo.', true], ['\\bfoo\\b', 'afoo', false], ['a{2,3}c', 'xaac', true], ['a{2}c', 'xac', false], ['[^\\d-]+', '12-3', false], ['(?:ab|cd)*e', 'abcde', true], ['[a-f]\\.x', 'E.X', true], ['', '', true], ['^$', 'a', false]]) assert.equal(Sandbox.matches(pattern, text), expected, `${pattern} on ${text}`);
   for (const pattern of ['(', 'a)', '*a', '[a', 'a{3,2}', '(?=a)', '(a)\\1', '(a{100}){100}']) assert.throws(() => Sandbox.compilePattern(pattern), /not valid/, pattern);

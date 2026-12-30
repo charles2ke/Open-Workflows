@@ -32,6 +32,19 @@ test('finds blocks, depth and the error path', () => {
   assert.equal(Schema.endOf(branching()), 8);
 });
 
+test('keeps Otherwise and Merge inside blocks on the error path', () => {
+  const steps = [
+    step('trigger', 'Start'),
+    step('error', 'On error'),
+    step('condition', 'Check', '', { otherwise: 'branch' }),
+    step('action', 'Yes'),
+    step('else', 'Otherwise'),
+    step('action', 'No'),
+    step('merge', 'End check'),
+  ];
+  assert.deepEqual(Schema.structure(steps).depth, [0, 0, 1, 2, 1, 2, 1]);
+});
+
 test('reports what must be fixed', () => {
   assert.deepEqual(messages(branching()), []);
   assert.match(messages([step('action', 'A')])[0], /must be a trigger/);
@@ -53,6 +66,27 @@ test('reports what must be fixed', () => {
   ]) assert.ok(messages([start, ...steps]).some(item => message.test(item)), `${message}: ${messages([start, ...steps])}`);
   assert.match(messages([{ ...start, start: 'schedule', cron: '61 * * * *' }])[0], /not a valid minute/);
   assert.match(messages([start, step('workflow', 'W', 'Other')], { workflows: [] })[0], /no workflow named/);
+});
+
+test('rejects saved variables that shadow step references', () => {
+  const steps = [
+    step('trigger', 'Start'),
+    step('action', 'Fetch', '', { saveAs: 'fetch' }),
+    step('action', 'Use result', '{{fetch.status_code}}'),
+  ];
+  assert.ok(messages(steps).some(message => /fetch.*matches a step reference/.test(message)));
+});
+
+test('unclosed references with long whitespace are scanned quickly', () => {
+  const start = Date.now();
+  const texts = [`{{${' '.repeat(20000)}`, `${'{{'.repeat(10000)}${' '.repeat(20000)}`];
+  for (const text of texts) assert.deepEqual(messages([step('trigger', 'Start'), step('action', 'Long input', text)]), []);
+  assert.ok(Date.now() - start < 1000);
+});
+
+test('references with surrounding whitespace still resolve in the runner', () => {
+  const result = Runner.runSteps([step('trigger', 'Start'), step('action', 'Use feedback', '{{  feedback  }}')], 'hello');
+  assert.equal(result.trace.at(-1).output, 'hello: hello');
 });
 
 test('gives every step its own reference name', () => {

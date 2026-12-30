@@ -39,6 +39,12 @@ test('truncates long input in the summary', () => {
   assert.equal(result.trace[1].output, `Summary: ${'x'.repeat(180)}… (sentiment: neutral)`);
 });
 
+test('rejects oversized reference expansion before building the expanded text', () => {
+  const result = Runner.runSteps([start('x'.repeat(60_000)), step('action', 'Repeat', '{{feedback}}{{feedback}}')]);
+  assert.equal(result.status, 'Failed');
+  assert.match(result.failure.message, /text is too long after replacing references/);
+});
+
 test('requires a trigger as the first step', () => {
   for (const workflow of [[], undefined, steps().slice(1)]) {
     const result = Runner.runSteps(workflow, 'input');
@@ -159,6 +165,22 @@ test('branches run one path and join again', () => {
   assert.match(Runner.runSteps(workflow.filter(item => item.name !== 'Merge'), 'a').error, /needs a Merge/);
 });
 
+test('a branching condition that continues after an error takes the next step', () => {
+  const workflow = [
+    start('x'),
+    step('condition', 'Check', '', { left: '{{feedback}}', operator: 'greater', right: '1', otherwise: 'branch', onError: 'continue' }),
+    step('action', 'Yes', 'yes'),
+    step('else', 'Otherwise'),
+    step('action', 'No', 'no'),
+    step('merge', 'Merge'),
+    step('action', 'After', 'after'),
+  ];
+  const result = Runner.runSteps(workflow);
+  assert.equal(result.status, 'Completed');
+  assert.deepEqual(summary(result), ['Start: Done', 'Check: Failed', 'Yes: Done', 'Otherwise: Skipped', 'No: Skipped', 'Merge: Done', 'After: Done']);
+  assert.equal(result.output, 'after: yes: x');
+});
+
 test('loops run for every item and merge the results', () => {
   const workflow = [start(), step('loop', 'Each'), step('action', 'Row', '{{index}}'), step('merge', 'Merge'), step('action', 'End', 'end')];
   const result = Runner.runSteps(workflow, 'a\n\nb');
@@ -177,6 +199,22 @@ test('loops run for every item and merge the results', () => {
   assert.match(stopped.failure.message, /up to 1000 steps/);
 });
 
+test('fails an oversized loop merge through the error path', () => {
+  const workflow = [
+    start('["a","b"]'),
+    step('loop', 'Each'),
+    step('code', 'Row', 'return "x".repeat(60000);'),
+    step('merge', 'Merge'),
+    step('error', 'On error'),
+    step('action', 'Report', '{{error.message}}'),
+  ];
+  const result = Runner.runSteps(workflow);
+  assert.equal(result.status, 'Error handled');
+  assert.match(result.failure.message, /Merged output can have up to 100000 characters/);
+  assert.equal(result.trace.find(item => item.name === 'Merge').status, 'Failed');
+  assert.equal(result.trace.at(-1).name, 'Report');
+});
+
 test('later steps read earlier results and saved variables', () => {
   const workflow = [start(), step('agent', 'Summarize feedback', '', { saveAs: 'summary' }), step('code', 'Count', 'return { words: feedback.split(" ").length, shout: vars.summary.toUpperCase() };'), step('action', 'Send', '{{count.output.words}} words | {{summary}} | {{summarize_feedback.status}}')];
   const result = Runner.runSteps(workflow, 'It works');
@@ -185,11 +223,47 @@ test('later steps read earlier results and saved variables', () => {
   assert.equal(result.trace[1].variables.summary, result.variables.summary);
   assert.equal(result.references.summarize_feedback.input, 'It works');
   assert.equal(result.references.count.output, '{"words":2,"shout":"SUMMARY: IT WORKS (SENTIMENT: NEUTRAL)"}');
+  const fields = Runner.runSteps([start('x'), step('code', 'Count', 'return { words: 2 };'), step('action', 'Use', '{{count.words}}/{{count.output.words}}/{{count.status}}')]);
+  assert.equal(fields.trace[2].output.split(': {')[0], '2/2/Done');
   assert.equal(Runner.runSteps([start('x'), step('action', 'A', '{{later}}|'), step('action', 'Later', 'y')]).trace[1].output, '|: x', 'a step that has not run yet is empty');
   assert.equal(Runner.runSteps([start('x'), step('action', 'A', '{{nothing}}')]).failure.message, '{{nothing}} does not match a step or variable');
   assert.equal(Runner.runSteps([start('{{feedback}} {{nope}}'), step('action', 'A', '{{feedback}}')]).output, '{{feedback}} {{nope}}: {{feedback}} {{nope}}', 'input is not expanded');
   const memory = [{ key: 'Last digest', value: 'Old', at: '' }];
   assert.equal(Runner.runSteps([start('x'), step('action', 'A', '{{memory.last digest}}')], undefined, { memory }).output, 'Old: x');
+});
+
+test('sub-workflow conditions that stop also stop their caller', () => {
+  const helper = { name: 'Helper', steps: [start(), step('condition', 'Check', '', { left: '{{feedback}}' })] };
+  const workflow = [start(), step('workflow', 'Call', 'helper'), step('action', 'After', 'after')];
+  const result = Runner.runSteps(workflow, '', { workflows: [helper] });
+  assert.equal(result.status, 'Stopped');
+  assert.equal(result.trace[1].status, 'Stopped');
+  assert.equal(result.trace[1].children[1].status, 'Stopped');
+  assert.equal(result.trace[2].status, 'Skipped');
+});
+
+test('HTTP URL references reject path dot segments but allow query values', () => {
+  const path = [start('..'), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/users/{{feedback}}/send' })];
+  const rejected = Runner.runSteps(path);
+  assert.equal(rejected.status, 'Failed');
+  assert.match(rejected.failure.message, /dot segment/);
+
+  for (const [url, input] of [
+    ['https://a.example/{{feedback.a}}{{feedback.b}}/send', { a: '.', b: '.' }],
+    ['https://a.example/.{{feedback.a}}/send', { a: '.' }],
+    ['https://a.example/%2e{{feedback.a}}/send', { a: '.' }],
+    ['https://a.example/x\\{{feedback.a}}/send', { a: '..' }],
+  ]) {
+    const result = Runner.runSteps([
+      start(JSON.stringify(input)),
+      step('action', 'Call', '', { kind: 'http', url }),
+    ]);
+    assert.equal(result.status, 'Failed', url);
+    assert.match(result.failure.message, /dot segment/);
+  }
+
+  const query = [start('..'), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/users?q={{feedback}}' })];
+  assert.match(Runner.runSteps(query).status, /Completed/);
 });
 
 test('HTTP actions encode values for where they are used', async () => {

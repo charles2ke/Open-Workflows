@@ -93,12 +93,12 @@
     list(steps).forEach((step, index) => {
       const current = open.at(-1);
       if (step.type === 'else') {
-        depth.push(Math.max(open.length - 1, 0));
+        depth.push(Math.max(open.length - 1, 0) + (errorAt === -1 ? 0 : 1));
         if (current === undefined || steps[current].type !== 'condition') problems.push({ index, message: 'Otherwise belongs between a branching condition and its Merge step' });
         else if (blocks.get(current).otherwise !== null) problems.push({ index, message: 'The condition already has an Otherwise step' });
         else blocks.get(current).otherwise = index;
       } else if (step.type === 'merge') {
-        depth.push(Math.max(open.length - 1, 0));
+        depth.push(Math.max(open.length - 1, 0) + (errorAt === -1 ? 0 : 1));
         if (current === undefined) problems.push({ index, message: 'Merge has no branch or loop to close' });
         else { blocks.get(current).end = index; open.pop(); }
       } else if (step.type === 'error') {
@@ -138,9 +138,9 @@
       return name;
     });
   }
-  const REFERENCE = /\{\{\s*([^{}]*?)\s*\}\}/g;
+  const REFERENCE = /\{\{([^{}]*)\}\}/g;
   const VARIABLE = /^[\p{L}_][\p{L}\p{N}_]*$/u;
-  const referencesIn = value => [...text(value).matchAll(REFERENCE)].map(match => match[1]);
+  const referencesIn = value => [...text(value).matchAll(REFERENCE)].map(match => match[1].trim());
   // The texts of a step in which references are replaced.
   function templatesOf(step) {
     const values = step.type === 'condition' ? [step.left, step.right]
@@ -168,7 +168,8 @@
     if (steps[0]?.type !== 'trigger') found.push({ index: 0, id: steps[0]?.id, message: 'The first step must be a trigger' });
     if (steps.length > MAX_STEPS) found.push({ index: MAX_STEPS, message: `A workflow can have up to ${MAX_STEPS} steps` });
     for (const problem of structure(steps).problems) add(problem.index, problem.message);
-    const known = new Set([...RESERVED.filter(name => !['steps', 'vars', 'input'].includes(name)), ...slugs(steps), ...steps.map(step => text(step.saveAs).trim()).filter(Boolean)]);
+    const stepNames = new Set(slugs(steps));
+    const known = new Set([...RESERVED.filter(name => !['steps', 'vars', 'input'].includes(name)), ...stepNames, ...steps.map(step => text(step.saveAs).trim()).filter(Boolean)]);
     steps.forEach((step, index) => {
       if (step.type === 'trigger' && step.start === 'schedule') {
         if (!text(step.cron).trim()) add(index, 'Enter a schedule');
@@ -191,6 +192,7 @@
       }
       const variable = text(step.saveAs).trim();
       if (variable && (!VARIABLE.test(variable) || RESERVED.includes(variable))) add(index, `“${variable}” cannot be a variable name. Use letters, numbers and _`);
+      if (variable && stepNames.has(variable)) add(index, `“${variable}” cannot be a variable name because it matches a step reference`);
       for (const field of [['retries', MAX_RETRIES], ['retryDelay', MAX_RETRY_DELAY]]) {
         const value = text(step[field[0]]).trim();
         if (value && canRetry(step) && !(/^\d+$/.test(value) && Number(value) <= field[1])) add(index, `${field[0] === 'retries' ? 'Retries' : 'Seconds before a retry'} must be a number from 0 to ${field[1]}`);

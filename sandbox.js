@@ -406,7 +406,10 @@
       if (value instanceof Thrown) return value.message;
       if (value instanceof Callable) fail('Functions cannot be used as data', line);
       if (Array.isArray(value)) return value.map(item => copyOut(item, depth + 1));
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copyOut(item, depth + 1)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+        chargeText(key);
+        return [key, copyOut(item, depth + 1)];
+      }));
     };
     const str = (value, depth = 0) => {
       charge(1);
@@ -453,6 +456,7 @@
         if (!(size <= MAX_TEXT)) fail(`Text can have up to ${MAX_TEXT} characters`, line);
         if (method === 'repeat' && number(first) < 0) fail('repeat needs a positive number', line);
       }
+      if (method === 'concat' && text.length + args.reduce((size, value) => size + String(value).length, 0) > MAX_TEXT) fail(`Text can have up to ${MAX_TEXT} characters`, line);
       if (method === 'replace') return sized(text.replace(String(first), () => String(second)));
       if (method === 'replaceAll') {
         const parts = text.split(String(first));

@@ -63,10 +63,17 @@ function createVault(file, secret) {
       const iv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv('aes-256-gcm', key, iv).setAAD(context(id, type));
       const secretData = Buffer.concat([cipher.update(JSON.stringify(values), 'utf8'), cipher.final()]);
+      const previous = entries.get(id);
       entries.set(id, { name: name.trim(), type, updatedAt: new Date().toISOString(), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: secretData.toString('base64') });
-      save();
+      try { save(); } catch (error) { if (previous) entries.set(id, previous); else entries.delete(id); throw error; }
     },
-    delete(name) { const found = entries.delete(idOf(name)); if (found) save(); return found; },
+    delete(name) {
+      const id = idOf(name);
+      const previous = entries.get(id);
+      const found = entries.delete(id);
+      if (found) { try { save(); } catch (error) { entries.set(id, previous); throw error; } }
+      return found;
+    },
     get(name) {
       const entry = entries.get(idOf(name));
       if (!entry) throw Object.assign(new Error(`There is no credential named “${name}” on the server`), { permanent: true });
@@ -213,7 +220,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (!existing && published.size >= MAX_PUBLISHED) throw new HttpError(409, `The server keeps up to ${MAX_PUBLISHED} workflows`);
     const item = { id, hook: existing?.hook || crypto.randomBytes(24).toString('base64url'), publishedAt: now().toISOString(), memory: existing?.memory || [], file: imported };
     published.set(id, item);
-    savePublished();
+    try { savePublished(); } catch (error) { if (existing) published.set(id, existing); else published.delete(id); throw error; }
     schedule(item);
     const names = [imported, ...imported.workflows].flatMap(workflow => workflow.steps).filter(step => step.type === 'action' && step.kind && step.credential).map(step => step.credential.trim());
     return { ...describe(item), missingCredentials: [...new Set(names)].filter(name => name && !vault.has(name)) };
@@ -256,13 +263,26 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     ['GET', /^\/api\/status$/, () => [200, { credentials: vault.enabled, assistant: vault.list().some(item => item.type === 'ai') }]],
     ['GET', /^\/api\/workflows$/, () => [200, [...published.values()].map(describe)]],
     ['PUT', /^\/api\/workflows\/([^/]+)$/, async (request, id) => [200, publish(id, await readObject(request, Schema.MAX_FILE))]],
-    ['DELETE', /^\/api\/workflows\/([^/]+)$/, (request, id) => { found(published, id); published.delete(id); nextRuns.delete(id); savePublished(); return [200, {}]; }],
+    ['DELETE', /^\/api\/workflows\/([^/]+)$/, (request, id) => {
+      const item = found(published, id);
+      const hadNext = nextRuns.has(id);
+      const previousNext = nextRuns.get(id);
+      published.delete(id);
+      nextRuns.delete(id);
+      try { savePublished(); } catch (error) { published.set(id, item); if (hadNext) nextRuns.set(id, previousNext); else nextRuns.delete(id); throw error; }
+      return [200, {}];
+    }],
     ['POST', /^\/api\/workflows\/([^/]+)\/run$/, async (request, id) => {
       const { input } = await readObject(request);
       if (input !== undefined && (typeof input !== 'string' || input.length > MAX_INPUT)) throw new HttpError(400, `input must be text of up to ${MAX_INPUT} characters`);
       return [202, { run: startRun(found(published, id), 'manual', input) }];
     }],
-    ['GET', /^\/api\/runs$/, () => [200, newest().slice(0, MAX_RUNS)]],
+    ['GET', /^\/api\/runs$/, () => {
+      const all = newest();
+      const unfinished = all.filter(run => ACTIVE.includes(run.status) || run.status === 'Waiting');
+      const finished = all.filter(run => !ACTIVE.includes(run.status) && run.status !== 'Waiting').slice(0, MAX_RUNS);
+      return [200, [...unfinished, ...finished].sort((a, b) => b.startedAt.localeCompare(a.startedAt))];
+    }],
     ['GET', /^\/api\/runs\/([^/]+)$/, (request, id) => { found(runs, id); const { snapshot, journal, ...run } = readJson(runFile(id)); return [200, { ...run, input: shorten(run.input) }]; }],
     ['POST', /^\/api\/runs\/([^/]+)\/decision$/, async (request, id) => { found(runs, id); decide(id, await readObject(request)); return [202, {}]; }],
     ['GET', /^\/api\/credentials$/, () => [200, vault.list()]],

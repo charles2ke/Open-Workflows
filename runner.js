@@ -39,7 +39,11 @@
     const [root, ...path] = reference.split('.').map(part => part.trim());
     let value;
     if (Object.hasOwn(frame.variables, root)) value = frame.variables[root];
-    else if (Object.hasOwn(frame.results, root)) value = path.length ? frame.results[root] : frame.results[root].output;
+    else if (Object.hasOwn(frame.results, root)) {
+      const result = frame.results[root];
+      if (path.length && !Object.hasOwn(result, path[0])) value = result.output;
+      else value = path.length ? result : result.output;
+    }
     else if (root === 'memory') value = path.length ? Memory.recall(frame.context.memory, path.splice(0).join('.'))?.value : '';
     else if (frame.names.has(root)) return undefined;
     else throw new StepError(`{{${reference}}} does not match a step or variable`);
@@ -54,12 +58,43 @@
   // where it is placed: the text before it is passed as a second argument.
   function fill(template, frame, encode = asText) {
     template = text(template);
-    const result = template.replace(Schema.REFERENCE, (match, reference, at) => encode(resolve(reference, frame), template.slice(0, at)));
-    if (result.length > MAX_TEXT) throw new StepError('The text is too long after replacing references');
-    return result;
+    const reference = new RegExp(Schema.REFERENCE.source, Schema.REFERENCE.flags);
+    const parts = [];
+    let length = 0;
+    let last = 0;
+    for (const match of template.matchAll(reference)) {
+      const literal = template.slice(last, match.index);
+      const replacement = text(encode(
+        resolve(match[1], frame),
+        template.slice(0, match.index),
+        template.slice(match.index + match[0].length),
+      ));
+      length += literal.length + replacement.length;
+      if (length > MAX_TEXT) throw new StepError('The text is too long after replacing references');
+      parts.push(literal, replacement);
+      last = match.index + match[0].length;
+    }
+    const tail = template.slice(last);
+    if (length + tail.length > MAX_TEXT) throw new StepError('The text is too long after replacing references');
+    parts.push(tail);
+    return parts.join('');
   }
   // Half of a surrogate pair cannot be encoded, so it is replaced.
   const inUrl = value => encodeURIComponent(asText(value).replace(/\p{Surrogate}/gu, '\ufffd'));
+  function fillUrl(template, frame) {
+    template = text(template).trim();
+    const authority = /^https?:\/\/[^/?#{}\\\s@]+/i.exec(template)?.[0] || '';
+    const beforeQuery = value => value.slice(authority.length).split(/[?#]/, 1)[0];
+    const templateSegments = beforeQuery(template).split(/[\\/]/);
+    const result = fill(template, frame, inUrl);
+    const resultSegments = beforeQuery(result).split(/[\\/]/);
+    const reference = new RegExp(Schema.REFERENCE.source, Schema.REFERENCE.flags.replace('g', ''));
+    if (templateSegments.some((segment, index) =>
+      reference.test(segment) && ['.', '..'].includes(resultSegments[index]?.replace(/%2e/gi, '.')))) {
+      throw new StepError('A URL path value cannot be a dot segment');
+    }
+    return result;
+  }
   // Values inside "…" are escaped; elsewhere they are written as JSON.
   const inJson = (value, before) => {
     const quotes = before.replace(/\\./g, '').replace(/\{\{[^{}]*\}\}/g, '').split('"').length - 1;
@@ -111,7 +146,7 @@
       const body = isJson ? fill(step.body, frame, inJson) : fill(step.body, frame);
       if (isJson) try { JSON.parse(body); } catch { throw new StepError('The body is not valid JSON'); }
       const method = step.method || 'POST';
-      return { ...base, method, url: fill(text(step.url).trim(), frame, inUrl), body: method === 'GET' ? '' : body, json: isJson, sample: text(step.sample) };
+      return { ...base, method, url: fillUrl(step.url, frame), body: method === 'GET' ? '' : body, json: isJson, sample: text(step.sample) };
     }
     const message = text(step.message).trim() ? fill(step.message, frame) : frame.variables.output;
     return step.kind === 'slack' ? { ...base, message } : { ...base, to: fill(step.to, frame).trim(), subject: fill(step.subject, frame).replace(/\s+/g, ' ').trim() || 'Workflow result', message };
@@ -127,9 +162,14 @@
 
   // Performs one step and returns { status, output, fields, … }. It yields the
   // outside work it needs and receives the result.
-  function* perform(step, frame, attempts) {
+  function* perform(step, frame, attempts, index) {
     const { variables, context } = frame;
     const input = variables.output;
+    if (step.type === 'merge' && frame.mergeFailures.has(index)) {
+      const message = frame.mergeFailures.get(index);
+      frame.mergeFailures.delete(index);
+      throw new StepError(message);
+    }
     if (step.type === 'trigger') {
       const first = step === frame.steps[0] && typeof frame.input === 'string';
       variables.feedback = (first ? frame.input : text(step.config)).trim();
@@ -172,6 +212,7 @@
       const result = yield* execute(list(workflow.steps), text(step.input).trim() ? fill(step.input, frame) : input, context, frame.depth + 1);
       if (result.status === 'Waiting') throw new Halt('Waiting', null, { waiting: result.waiting, children: result.trace });
       if (result.error || ['Failed', 'Rejected'].includes(result.status)) throw Object.assign(new StepError(`“${text(workflow.name)}”: ${result.error || (result.failure ? `${result.failure.step}: ${result.failure.message}` : 'the approval was rejected')}`, Boolean(result.failure?.retry)), { children: result.trace });
+      if (result.status === 'Stopped') return { status: 'Stopped', output: result.output, children: result.trace };
       return { output: result.output, children: result.trace };
     }
     if (step.type === 'action' && ['http', 'slack', 'email'].includes(step.kind)) {
@@ -192,7 +233,7 @@
     if (layout.problems.length) return { status: 'Not started', error: `${layout.problems[0].message}.`, output: '', ...blank };
     const slugs = Schema.slugs(steps);
     const frame = {
-      steps, input, context, depth, results: {}, variables: { feedback: '', output: '' },
+      steps, input, context, depth, results: {}, mergeFailures: new Map(), variables: { feedback: '', output: '' },
       names: new Set([...slugs, 'item', 'index', 'error', ...steps.map(step => text(step.saveAs).trim()).filter(Boolean)]),
     };
     const { variables, results } = frame;
@@ -223,7 +264,7 @@
       let result;
       for (;;) {
         try {
-          result = yield* perform(step, frame, attempts);
+          result = yield* perform(step, frame, attempts, index);
           if (result.output.length > MAX_TEXT) throw new StepError(`Output can have up to ${MAX_TEXT} characters`);
           break;
         } catch (error) {
@@ -277,10 +318,17 @@
           }
           for (const name of ['item', 'index']) if (outer[name] === undefined) delete variables[name]; else variables[name] = outer[name];
           // Joining is what the loop's Merge step does.
-          if (!result.error) variables.output = outputs.join('\n').slice(0, MAX_TEXT);
+          if (!result.error) {
+            const length = outputs.reduce((total, output) => total + output.length, Math.max(0, outputs.length - 1));
+            if (length > MAX_TEXT) frame.mergeFailures.set(block.end, `Merged output can have up to ${MAX_TEXT} characters`);
+            else variables.output = outputs.join('\n');
+          }
         } else {
           const branch = block.otherwise ?? block.end;
-          if (result.passed) {
+          if (result.error) {
+            yield* range(index + 1, branch);
+            unrun(branch, block.end, 'Skipped');
+          } else if (result.passed) {
             yield* range(index + 1, branch);
             unrun(branch, block.end, 'Skipped');
           } else {

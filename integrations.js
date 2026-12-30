@@ -109,6 +109,7 @@ function buildMessage({ from, to, subject, message }, { id = crypto.randomUUID()
 // Reads SMTP replies, which can have several lines (“250-…” then “250 …”).
 function smtpConnection(socket) {
   let buffer = '';
+  let received = 0;
   let lines = [];
   const replies = [];
   const waiting = [];
@@ -120,8 +121,9 @@ function smtpConnection(socket) {
     }
   };
   const onData = chunk => {
+    received += chunk.length;
+    if (received > 100000) { socket.destroy(new Error('The mail server sent too much')); return; }
     buffer += chunk.toString('utf8');
-    if (buffer.length > 100000) { socket.destroy(new Error('The mail server sent too much')); return; }
     let at;
     while ((at = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, at).trimEnd();
@@ -193,11 +195,11 @@ async function sendEmail(effect, credential, { allowPrivate = false, timeout = T
 // Checks a credential before it is saved. Returns the values to keep.
 const CREDENTIAL_TYPES = ['http', 'slack', 'email', 'ai'];
 function checkCredential(type, values, { allowPrivate = false } = {}) {
-  const read = (key, label, optional) => {
+  const read = (key, label, optional, trim = true) => {
     const value = values?.[key];
     if (value === undefined || value === '') { if (optional) return ''; throw new Error(`Enter ${label}`); }
     if (typeof value !== 'string' || value.length > 4000 || /[\r\n\0]/.test(value)) throw new Error(`${label} is not valid`);
-    return value.trim();
+    return trim ? value.trim() : value;
   };
   const address = (key, label) => {
     const value = read(key, label);
@@ -217,7 +219,7 @@ function checkCredential(type, values, { allowPrivate = false } = {}) {
   if (type === 'slack') return { url: address('url', 'the Slack webhook address').href };
   if (type === 'ai') return { url: address('url', 'the address of the chat completions API').href, model: read('model', 'the model name'), key: read('key', 'the API key') };
   if (type === 'email') {
-    const result = { host: read('host', 'the mail server'), port: read('port', 'the port'), security: read('security', 'the encryption', true) || 'tls', user: read('user', 'the user name', true), password: read('password', 'the password', true), from: read('from', 'the sender address') };
+    const result = { host: read('host', 'the mail server'), port: read('port', 'the port'), security: read('security', 'the encryption', true) || 'tls', user: read('user', 'the user name', true), password: read('password', 'the password', true, false), from: read('from', 'the sender address') };
     if (!/^[\w.:-]+$/.test(result.host)) throw new Error('The mail server is not valid');
     if (!/^\d+$/.test(result.port) || Number(result.port) < 1 || Number(result.port) > 65535) throw new Error('The port is not valid');
     if (!['tls', 'starttls', 'none'].includes(result.security)) throw new Error('The encryption is not valid');
