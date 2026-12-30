@@ -108,6 +108,25 @@ test('an exported workflow gives the same result after import', () => {
   assert.deepEqual(Schema.exportWorkflow(imported, imported.workflows), JSON.parse(file));
 });
 
+test('exports no more sub-workflows than import accepts', () => {
+  const dependencies = count => Array.from({ length: count }, (_, index) => ({
+    name: `Helper ${index}`,
+    steps: [step('trigger', 'In')],
+  }));
+  const calls = items => items.map(item => step('workflow', `Call ${item.name}`, item.name));
+  const maximum = dependencies(20);
+  maximum[0].steps.push(...calls([maximum[19]]));
+  const data = Schema.exportWorkflow({ name: 'Main', steps: [step('trigger', 'Start'), ...calls(maximum.slice(0, 19)), ...calls([maximum[0]])] }, maximum);
+  assert.equal(data.workflows.length, 20);
+  assert.equal(Schema.importWorkflow(data).workflows.length, 20);
+  const tooMany = dependencies(21);
+  tooMany[0].steps.push(...calls([tooMany[20]]));
+  assert.throws(
+    () => Schema.exportWorkflow({ name: 'Main', steps: [step('trigger', 'Start'), ...calls(tooMany.slice(0, 20))] }, tooMany),
+    /up to 20 sub-workflows.*indirect calls/,
+  );
+});
+
 test('rejects malformed files', () => {
   const good = () => Schema.exportWorkflow({ name: 'W', steps: [step('trigger', 'T')] });
   const change = edit => { const data = good(); edit(data); return JSON.stringify(data); };
@@ -119,6 +138,7 @@ test('rejects malformed files', () => {
     [change(data => { data.name = ''; }), /no name/],
     [change(data => { data.steps = []; }), /no steps/],
     [change(data => { data.steps = Array(501).fill(data.steps[0]); }), /more than 500/],
+    [change(data => { data.workflows = Array(21).fill({ name: 'Helper', steps: data.steps }); }), /invalid list of workflows/],
     [change(data => { data.steps[0].type = 'shell'; }), /unknown type/],
     [change(data => { data.steps[0].type = '__proto__'; }), /unknown type/],
     [change(data => { data.steps[0].start = 'boot'; }), /unknown start/],

@@ -218,6 +218,9 @@
     for (const clause of clauses) {
       const result = createClause(clause, steps, quotes, makeId);
       if (result.error) return { ok: false, error: result.error };
+      if (result.steps.some(step => step.type === 'error') && steps.some(step => step.type === 'error')) {
+        return { ok: false, error: 'This workflow already has an error path.' };
+      }
       const index = result.at ?? next ?? Schema.endOf(steps);
       steps.splice(index, 0, ...result.steps);
       added.push(...result.steps);

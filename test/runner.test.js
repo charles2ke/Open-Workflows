@@ -225,6 +225,12 @@ test('later steps read earlier results and saved variables', () => {
   assert.equal(result.references.count.output, '{"words":2,"shout":"SUMMARY: IT WORKS (SENTIMENT: NEUTRAL)"}');
   const fields = Runner.runSteps([start('x'), step('code', 'Count', 'return { words: 2 };'), step('action', 'Use', '{{count.words}}/{{count.output.words}}/{{count.status}}')]);
   assert.equal(fields.trace[2].output.split(': {')[0], '2/2/Done');
+  const collisions = Runner.runSteps([
+    start('x'),
+    step('code', 'Fetch', 'return { id: 7, status: "json-status", output: "json-output" };'),
+    step('action', 'Use', '{{fetch.id}}/{{fetch.status}}/{{fetch.output.status}}/{{fetch.output.output}}'),
+  ]);
+  assert.equal(collisions.trace[2].output.split(': {')[0], '7/Done/json-status/json-output');
   assert.equal(Runner.runSteps([start('x'), step('action', 'A', '{{later}}|'), step('action', 'Later', 'y')]).trace[1].output, '|: x', 'a step that has not run yet is empty');
   assert.equal(Runner.runSteps([start('x'), step('action', 'A', '{{nothing}}')]).failure.message, '{{nothing}} does not match a step or variable');
   assert.equal(Runner.runSteps([start('{{feedback}} {{nope}}'), step('action', 'A', '{{feedback}}')]).output, '{{feedback}} {{nope}}: {{feedback}} {{nope}}', 'input is not expanded');

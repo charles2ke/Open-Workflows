@@ -54,6 +54,15 @@ test('built-in functions cannot do unlimited work', () => {
     assert.ok(Date.now() - start < 1000, code);
   }
   assert.deepEqual(run('return [[1, 2], 3].flatMap(v => v).concat([4], 5, [[6]].flat())'), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(run('return [[1]].flat(0)'), [[1]]);
+  assert.deepEqual(run('return [[[1]]].flat(1)'), [[1]]);
+  assert.deepEqual(run('return [[[1]]].flat(2)'), [1]);
+  assert.deepEqual(run('return [[1, 2]].flat(1)'), [1, 2]);
+  assert.deepEqual(run('return [[[1]]].flat(100000)'), [1]);
+  assert.deepEqual(run('return [[[1]]].flat(Infinity)'), [1]);
+  assert.deepEqual(run('return [[1], [2]].flat(-1)'), [[1], [2]]);
+  assert.deepEqual(run('return [[1], [2]].flat(NaN)'), [[1], [2]]);
+  assert.throws(() => run('const a = []; a.push(a); return a.flat(Infinity)'), /nested too deeply/);
   assert.deepEqual(run('return "a, b, c".replaceAll(", ", "-").split("-")'), ['a', 'b', 'c']);
 });
 

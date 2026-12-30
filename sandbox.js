@@ -493,7 +493,39 @@
       }
       // Checked before the new list is made, which could otherwise be huge.
       const added = items => items.reduce((total, item) => total + (Array.isArray(item) ? item.length : 1), 0);
-      if (method === 'flat') { fits(added(list)); return sized(list.flat()); }
+      if (method === 'flat') {
+        let depth = args.length && args[0] !== undefined ? number(args[0]) : 1;
+        if (Number.isNaN(depth) || depth < 0) depth = 0;
+        else if (depth !== Infinity) depth = Math.floor(depth);
+        const ancestry = new Set();
+        const countFlat = (value, remaining, nesting) => {
+          charge(1);
+          if (!Array.isArray(value)) return 1;
+          if (nesting > MAX_NESTING) fail('Data is nested too deeply', line);
+          if (remaining <= 0) {
+            let count = 0;
+            for (let index = 0; index < value.length; index++) {
+              if (Object.prototype.hasOwnProperty.call(value, index)) count++;
+              if (count > MAX_LIST) break;
+            }
+            return count;
+          }
+          if (ancestry.has(value)) fail('Data is nested too deeply', line);
+          ancestry.add(value);
+          let count = 0;
+          for (let index = 0; index < value.length; index++) {
+            if (!Object.prototype.hasOwnProperty.call(value, index)) continue;
+            const item = value[index];
+            count += Array.isArray(item) ? countFlat(item, remaining === Infinity ? Infinity : remaining - 1, nesting + 1) : 1;
+            if (count > MAX_LIST) break;
+          }
+          ancestry.delete(value);
+          return count;
+        };
+        const count = countFlat(list, depth, 0);
+        fits(count);
+        return sized(list.flat(depth));
+      }
       if (method === 'concat') fits(list.length + added(args));
       if (SEARCHES.has(method) && typeof args[0] === 'string') charge(list.length * args[0].length / 256);
       const result = list[method](...(['concat', 'push', 'unshift', 'includes', 'indexOf', 'lastIndexOf'].includes(method) ? args : args.map((arg, index) => (method === 'splice' && index > 1 ? arg : plain(arg)))));

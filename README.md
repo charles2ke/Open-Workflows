@@ -128,13 +128,41 @@ Automation runs published workflows on your server, even when no browser is
 open. It is off by default and is not available on GitHub Pages. To turn it on:
 
 ```sh
-AUTOMATION_TOKEN="$(openssl rand -hex 24)" \
-CREDENTIALS_KEY="$(openssl rand -hex 24)" \
+umask 077
+mkdir -p "$HOME/.config/open-workflows"
+chmod 700 "$HOME/.config/open-workflows"
+test -e "$HOME/.config/open-workflows/automation-token" ||
+  openssl rand -hex 24 >"$HOME/.config/open-workflows/automation-token"
+test -e "$HOME/.config/open-workflows/credentials-key" ||
+  openssl rand -hex 24 >"$HOME/.config/open-workflows/credentials-key"
+chmod 600 "$HOME/.config/open-workflows/automation-token" \
+  "$HOME/.config/open-workflows/credentials-key"
+```
+
+The setup above generates each value separately and saves it outside the
+repository, with private permissions, only if that value does not already exist.
+Do not commit either file. Use the automation token to connect from the
+**Automation** tab; keep the credentials key somewhere private as well, because
+credentials cannot be decrypted without it.
+
+Reuse the saved values whenever you start the server:
+
+```sh
+export AUTOMATION_TOKEN="$(cat "$HOME/.config/open-workflows/automation-token")"
+export CREDENTIALS_KEY="$(cat "$HOME/.config/open-workflows/credentials-key")"
 DATA_DIR=./data npm start
 ```
 
-Keep both values: you need the token to connect, and credentials cannot be read
-without the key. Then open the **Automation** tab, enter the token, and select
+To connect in the browser, print and copy the automation token:
+
+```sh
+cat "$HOME/.config/open-workflows/automation-token"
+```
+
+Do not paste or share the displayed token in chat, screenshots, issue reports or
+other public places. Enter it only in the **Automation** tab.
+
+Then open the **Automation** tab, enter the automation token, and select
 **Publish this workflow**.
 
 | Setting | Meaning |
@@ -452,6 +480,9 @@ workflow's name and steps until the page is reloaded or another workflow is open
 `{{output}}` (the previous step), `{{step_name}}`, `{{step_name.field}}` for a
 field of a JSON result, or a name chosen under **Save output as variable**. Open
 **Use results of other steps** in the step details to insert one.
+Step metadata such as `output`, `input`, `status`, `error` and `children` takes
+precedence over a same-named JSON field. To address JSON explicitly, use
+`{{step_name.output.field}}`, for example `{{fetch.output.id}}`.
 
 **Errors.** Steps that can fail have a number of retries (the wait doubles each
 time) and can continue despite an error. Otherwise the error path runs, with

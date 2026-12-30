@@ -228,6 +228,7 @@
   function exportWorkflow(workflow, workflows = []) {
     const one = item => ({ name: text(item.name), tags: cleanTags(item.tags), steps: list(item.steps).map(exportStep) });
     const used = dependencies(workflow.steps, workflows).filter(item => item !== workflow);
+    if (used.length > MAX_WORKFLOWS) throw new Error(`A workflow can include up to ${MAX_WORKFLOWS} sub-workflows. Reduce the number it calls, including indirect calls`);
     return { format: FORMAT, version: FORMAT_VERSION, ...one(workflow), workflows: used.map(one) };
   }
 

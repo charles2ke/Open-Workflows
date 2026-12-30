@@ -61,6 +61,16 @@ test('create: builds several steps from one instruction in order', () => {
   assert.match(result.message, /^Added 4 steps: /);
 });
 
+test('create: refuses a duplicate error path', () => {
+  const existing = { name: '', steps: [
+    { id: 't', type: 'trigger', name: 'Start' },
+    { id: 'e', type: 'error', name: 'If something fails' },
+  ] };
+  assert.equal(run('add an error path', existing).ok, false);
+  assert.match(run('add an error path', existing).error, /already has an error path/i);
+  assert.match(run('add an error path, then an error path', { name: '', steps: [] }).error, /already has an error path/i);
+});
+
 test('read: lists the steps or describes and selects one without changing anything', () => {
   const source = workflow();
   const all = run('show the steps', source);

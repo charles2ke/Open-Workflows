@@ -185,8 +185,10 @@ function timeTravel(direction) {
   evaluation = null;
   const saved = save();
   render();
-  const button = $(`#${focus}`);
-  if (['undo-button', 'redo-button'].includes(focus)) (button.disabled ? $(focus === 'undo-button' ? '#redo-button' : '#undo-button') : button).focus();
+  if (['undo-button', 'redo-button'].includes(focus)) {
+    const button = focus === 'undo-button' ? $('#undo-button') : $('#redo-button');
+    (button.disabled ? $(focus === 'undo-button' ? '#redo-button' : '#undo-button') : button).focus();
+  }
   if (!saved) toast(NOT_SAVED);
 }
 function saveWithFeedback(message) {
@@ -373,7 +375,8 @@ function renderEditor(focusId) {
       const names = Schema.slugs(state.steps).slice(0, index).filter((_, at) => !['else', 'merge', 'error'].includes(state.steps[at].type));
       const saved = state.steps.slice(0, index).map(item => (item.saveAs || '').trim()).filter(Boolean);
       const all = [...new Set(['feedback', 'output', ...(Schema.structure(state.steps).depth[index] ? ['item', 'index', 'error.message', 'error.step'] : []), ...saved, ...names])];
-      references.lastElementChild.innerHTML = `<p>Click to insert. Add a field of a JSON result after a dot, for example {{${names.at(-1) || 'feedback'}.id}}.</p>${all.map(name => `<button type="button" class="tag" data-reference="{{${escapeHTML(name)}}}">${escapeHTML(name)}</button>`).join(' ')}`;
+      const example = names.length ? `${names.at(-1)}.output.id` : 'feedback.id';
+      references.lastElementChild.innerHTML = `<p>Click to insert. Add a field of a JSON result after a dot, for example {{${example}}}.</p>${all.map(name => `<button type="button" class="tag" data-reference="{{${escapeHTML(name)}}}">${escapeHTML(name)}</button>`).join(' ')}`;
     };
     references.onclick = event => {
       const button = event.target.closest('[data-reference]');

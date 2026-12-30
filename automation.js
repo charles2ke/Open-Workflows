@@ -234,6 +234,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     run.journal.push({ ok: true, approved, note: note.slice(0, 500) });
     // Saved as queued first, so the decision cannot be given twice.
     run.status = 'Queued';
+    run.waiting = null;
     saveRun(run);
     runs.set(id, summaryOf(run));
     enqueue(run);

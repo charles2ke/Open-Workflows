@@ -225,7 +225,8 @@ function copyText(text, element, status, done) {
   else fallback();
 }
 function openShare() {
-  const data = Schema.exportWorkflow(state, allWorkflows());
+  let data;
+  try { data = Schema.exportWorkflow(state, allWorkflows()); } catch (error) { toast(`Cannot share this workflow: ${error.message}`); return; }
   const link = `${location.origin}${location.pathname}${Schema.encodeShare(data)}`;
   const included = data.workflows.length ? ` It includes ${data.workflows.length === 1 ? 'the workflow it calls' : `the ${data.workflows.length} workflows it calls`}.` : '';
   openModal('Share or export', `<p>A file or link contains the steps with their texts, including sample data. It does not contain run history, versions, memory or credentials.${included}</p><h3>File</h3><div class="share-actions"><button class="button primary" id="export-file">Export as JSON</button><button class="button secondary" id="import-button">Import a file</button><input type="file" id="import-file" accept=".json,application/json" hidden></div><h3>Link</h3><p>Anyone with this link can see the workflow and add a copy to their library.${link.length > 8000 ? ' This workflow makes a long link, which some apps cut off. A file is safer.' : ''}</p><textarea class="embed-code" id="share-link" readonly aria-label="Share link">${escapeHTML(link)}</textarea><div class="embed-actions"><button class="button secondary" id="copy-share">Copy link</button></div><p id="share-status" role="status" aria-live="polite"></p>`);

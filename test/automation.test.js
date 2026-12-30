@@ -153,6 +153,36 @@ test('an approval waits, survives a restart and continues once', async () => {
   } finally { api.server.close(); }
 });
 
+test('a decided run no longer exposes a waiting prompt while queued', async () => {
+  let release;
+  let started;
+  const secondRequest = new Promise(resolve => { started = resolve; });
+  let count = 0;
+  const api = http.createServer((request, response) => {
+    if (++count === 1) response.end('first');
+    else { release = () => response.end('second'); started(); }
+  });
+  const port = await listen(api);
+  try {
+    await withAutomation(async ({ call, finished }) => {
+      const steps = [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: `http://127.0.0.1:${port}/` }), step('approval', 'Review', 'Approve?')];
+      await call('PUT', '/api/workflows/w', file('W', steps));
+      const first = (await call('POST', '/api/workflows/w/run', {})).body.run;
+      assert.equal((await finished(first)).status, 'Waiting');
+      const second = (await call('POST', '/api/workflows/w/run', {})).body.run;
+      await finished(second, 'Running');
+      await secondRequest;
+      try {
+        assert.equal((await call('POST', `/api/runs/${first}/decision`, { approved: true })).status, 202);
+        const queued = (await call('GET', `/api/runs/${first}`)).body;
+        assert.equal(queued.status, 'Queued');
+        assert.equal(queued.waiting, null);
+        assert.equal((await call('GET', '/api/runs')).body.find(run => run.id === first).waiting, null);
+      } finally { release(); }
+    });
+  } finally { release?.(); api.close(); }
+});
+
 test('unfinished runs stay visible beyond the finished-run history limit', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
   await call('PUT', '/api/workflows/wait', file('Wait', [step('trigger', 'Start', 'v'), step('approval', 'Review', 'Continue?')]));
   const waitingId = (await call('POST', '/api/workflows/wait/run', {})).body.run;
@@ -335,6 +365,116 @@ test('SMTP rejects cumulative unsolicited data', async () => {
     const result = await Integrations.perform({ type: 'email', credential: 'Mail', to: 'a@example.com', subject: 'Test', message: 'Hi' }, credential, { allowPrivate: true, timeout: 500 });
     assert.equal(result.error, 'The mail server sent too much');
   } finally { server.close(); }
+});
+
+test('SMTP supports implicit TLS, STARTTLS and AUTH PLAIN', async () => {
+  const tls = require('node:tls');
+  const { spawnSync } = require('node:child_process');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'open-workflows-smtp-'));
+  const keyPath = path.join(directory, 'key.pem');
+  const certPath = path.join(directory, 'cert.pem');
+  try {
+    const generated = spawnSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', certPath, '-days', '1',
+      '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost',
+    ], { encoding: 'utf8' });
+    assert.ifError(generated.error);
+    assert.equal(generated.status, 0, generated.stderr);
+    const key = fs.readFileSync(keyPath);
+    const cert = fs.readFileSync(certPath);
+    const secureContext = tls.createSecureContext({ key, cert });
+
+    const createSmtpServer = security => {
+      const commands = [];
+      const serve = (socket, encrypted, greeting = true) => {
+        let buffer = '';
+        let inData = false;
+        const onData = chunk => {
+          buffer += chunk;
+          for (let at; (at = buffer.indexOf('\r\n')) !== -1;) {
+            const line = buffer.slice(0, at);
+            buffer = buffer.slice(at + 2);
+            if (inData) {
+              if (line === '.') { inData = false; socket.write('250 queued\r\n'); }
+              continue;
+            }
+            commands.push({ line, encrypted });
+            if (line === 'STARTTLS') {
+              socket.write('220 begin TLS\r\n');
+              socket.off('data', onData);
+              const secured = new tls.TLSSocket(socket, { isServer: true, secureContext });
+              secured.on('error', () => {});
+              serve(secured, true, false);
+            } else if (line.startsWith('EHLO')) socket.write('250-mail\r\n250 AUTH PLAIN\r\n');
+            else if (line.startsWith('AUTH PLAIN ')) socket.write('235 authenticated\r\n');
+            else if (line === 'DATA') { inData = true; socket.write('354 go\r\n'); }
+            else socket.write('250 OK\r\n');
+          }
+        };
+        socket.on('error', () => {}).on('data', onData);
+        if (greeting) socket.write('220 mail\r\n');
+      };
+      const server = security === 'tls'
+        ? tls.createServer({ key, cert }, socket => serve(socket, true))
+        : net.createServer(socket => serve(socket, false));
+      return { server, commands };
+    };
+    for (const security of ['tls', 'starttls']) {
+      const smtp = createSmtpServer(security);
+      const port = await listen(smtp.server);
+      try {
+        const credential = () => ({
+          type: 'email',
+          values: { host: '127.0.0.1', port: String(port), security, user: 'user', password: 'pass', from: 'bot@example.com' },
+        });
+        const result = await Integrations.perform({
+          type: 'email', credential: 'Mail', to: 'a@example.com', subject: 'Test', message: 'Hi',
+        }, credential, { allowPrivate: true, ca: cert, timeout: 3000 });
+        assert.deepEqual(result, { ok: true, output: 'Email sent to a@example.com' }, security);
+        assert.deepEqual(smtp.commands.map(({ line }) => line.startsWith('AUTH PLAIN ') ? 'AUTH PLAIN' : line).slice(0, security === 'tls' ? 3 : 4),
+          security === 'tls'
+            ? ['EHLO open-workflows', 'AUTH PLAIN', 'MAIL FROM:<bot@example.com>']
+            : ['EHLO open-workflows', 'STARTTLS', 'EHLO open-workflows', 'AUTH PLAIN']);
+        assert.equal(smtp.commands.find(({ line }) => line.startsWith('AUTH PLAIN ')).line,
+          `AUTH PLAIN ${Buffer.from('\0user\0pass').toString('base64')}`);
+        assert.deepEqual(smtp.commands.map(({ encrypted }) => encrypted).slice(0, security === 'tls' ? 3 : 4),
+          security === 'tls' ? [true, true, true] : [false, false, true, true]);
+      } finally { smtp.server.close(); }
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('SMTP rejects unexpected plaintext data when switching to STARTTLS', async () => {
+  const server = net.createServer(socket => {
+    let buffer = '';
+    socket.on('error', () => {}).on('data', chunk => {
+      buffer += chunk;
+      for (let at; (at = buffer.indexOf('\r\n')) !== -1;) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        if (line.startsWith('EHLO')) socket.write('250-mail\r\n250 STARTTLS\r\n');
+        else if (line === 'STARTTLS') socket.write('220 begin TLS\r\n250 unsolicited plaintext\r\n');
+      }
+    });
+    socket.write('220 mail\r\n');
+  });
+  const port = await listen(server);
+  try {
+    const credential = () => ({
+      type: 'email',
+      values: { host: '127.0.0.1', port: String(port), security: 'starttls', user: '', password: '', from: 'bot@example.com' },
+    });
+    const result = await Integrations.perform({
+      type: 'email', credential: 'Mail', to: 'a@example.com', subject: 'Test', message: 'Hi',
+    }, credential, { allowPrivate: true, timeout: 3000 });
+    assert.match(result.error, /unexpected data before encryption/);
+  } finally {
+    server.close();
+  }
 });
 
 test('sends email over SMTP and does not repeat a message that was handed over', async () => {
