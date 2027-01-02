@@ -415,6 +415,7 @@
   // - `approvals: 'ask'` waits at Approval steps instead of simulating an answer.
   // - `journal` continues a waiting run: the results of its outside work so far,
   //   with the decision added. The run is repeated with those results.
+  // - `rememberAfter` excludes writes replayed before the specified approval.
   // The trace lists steps in the order they ran, with one entry for each round
   // of a loop. `references` holds what {{step.field}} can refer to.
   function runSteps(steps, input, options = {}) {
@@ -426,6 +427,7 @@
     while (!next.done) {
       const effect = next.value;
       if (effect === TURN) { next = run.next(); continue; }
+      if (effect.type === 'approval' && journal.length === options.rememberAfter) context.remembered = [];
       let reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
       if (!reply.waiting) [reply, journalSize] = appendJournal(journal, effect, reply, journalSize);
       next = run.next(reply);

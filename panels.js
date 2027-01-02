@@ -315,12 +315,9 @@ function finishRun(run, result, snapshot) {
   Object.assign(run, { status: result.status, steps: result.steps, output: cut(result.output), ...(result.failure ? { failure: `${result.failure.step}: ${result.failure.message}` } : {}) });
   const waiting = result.status === 'Waiting';
   if (waiting) run.waiting = result.waiting.message;
-  else {
-    delete run.waiting;
-    for (const { key, value } of result.remembered) state.memory = Memory.remember(state.memory, key, value);
-  }
+  else delete run.waiting;
   const calls = new Set(Schema.dependencies(snapshot.steps, snapshot.workflows));
-  const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal } } : {}) };
+  const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal, memoryCheckpointed: true } } : {}) };
   let kept = true;
   // Without its details, a waiting run could never continue.
   const keptDetails = () => writeRunDetails([details, ...readRunDetails().filter(entry => entry.id !== run.id)]);
@@ -330,6 +327,7 @@ function finishRun(run, result, snapshot) {
     Object.assign(run, { status: 'Failed', failure: 'Browser storage is full, so this run could not wait for approval' });
     dropRunDetails([run]);
   }
+  if (!lost) for (const { key, value } of result.remembered) state.memory = Memory.remember(state.memory, key, value);
   state.runs = trimRunHistory(state.runs);
   const saved = save();
   if (saved && !waiting) kept = keptDetails();
@@ -347,7 +345,11 @@ function finishRun(run, result, snapshot) {
 function decideRun(run, approved, note) {
   const pending = readRunDetails().find(entry => entry.id === run.id)?.pending;
   if (!pending) { toast('The details of this run are no longer available'); return; }
-  const result = Runner.runSteps(pending.steps, pending.input, { ...pending, approvals: 'ask', journal: [...pending.journal, { ok: true, approved, note }] });
+  const options = { ...pending, approvals: 'ask' };
+  const previous = pending.memoryCheckpointed ? [] : Runner.runSteps(pending.steps, pending.input, options).remembered.filter(({ key }) =>
+    JSON.stringify(Memory.recall(pending.memory, key)) === JSON.stringify(Memory.recall(state.memory, key)));
+  const result = Runner.runSteps(pending.steps, pending.input, { ...options, journal: [...pending.journal, { ok: true, approved, note }], rememberAfter: pending.journal.length });
+  result.remembered = [...previous, ...result.remembered];
   finishRun(run, result, pending);
 }
 const TRACE_OK = ['Done', 'Passed', 'Approved'];

@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Versions = require('../versions');
 const Schema = require('../schema');
+const Memory = require('../memory');
+const Runner = require('../runner');
 
 const source = fs.readFileSync(require.resolve('../panels'), 'utf8');
 const start = source.indexOf('const AI_SETTING_LABELS =');
@@ -142,4 +144,71 @@ test('a failed initial preview save removes its placeholder run', () => {
   const finishRun = vm.runInNewContext(`${source.slice(start, end)}\nfinishRun`, context);
   finishRun(run, { status: 'Completed', steps: [], output: 'done', trace: [], remembered: [], journal: [] }, { steps: [], workflows: [], memory: [], input: '' });
   assert.deepEqual(state.runs, []);
+});
+
+test('waiting previews checkpoint memory without replaying stale writes', () => {
+  const start = source.indexOf('function finishRun(');
+  const end = source.indexOf('\nconst TRACE_OK', start);
+  const step = (type, name, config = '') => ({ type, name, config });
+  const steps = [step('trigger', 'Start', 'old'), step('memory', 'Before', 'key'), step('approval', 'First', '?'), step('action', 'Change', 'after'), step('memory', 'After', 'key'), step('approval', 'Second', '?')];
+  const snapshot = { steps, workflows: [], memory: [], input: 'old' };
+  const run = { id: 'run' };
+  const state = { runs: [run], memory: [] };
+  let details = [];
+  let saveResult = true;
+  const context = {
+    state, Memory, Runner, Schema, cut: value => value, MAX_TRACE: 100,
+    compactTrace: trace => trace,
+    readRunDetails: () => details,
+    writeRunDetails: entries => { details = JSON.parse(JSON.stringify(entries)); return true; },
+    dropRunDetails: () => { details = []; },
+    trimRunHistory: runs => runs,
+    save: () => saveResult,
+    currentView: '', render() {}, toast() {},
+  };
+  const { finishRun, decideRun } = vm.runInNewContext(`${source.slice(start, end)}\n({ finishRun, decideRun })`, context);
+  finishRun(run, Runner.runSteps(steps, 'old', { approvals: 'ask' }), snapshot);
+  assert.equal(run.status, 'Waiting');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'old');
+  state.memory = Memory.remember(state.memory, 'key', 'new');
+  saveResult = false;
+  decideRun(run, true, '');
+  assert.equal(run.status, 'Waiting');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'new');
+  assert.equal(details[0].pending.journal.length, 0);
+  saveResult = true;
+  decideRun(run, true, '');
+  assert.equal(run.status, 'Waiting');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'after: old');
+  state.memory = Memory.remember(state.memory, 'key', 'newer');
+  decideRun(run, true, '');
+  assert.equal(run.status, 'Completed');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'newer');
+});
+
+test('legacy waiting previews do not overwrite newer memory on approval', () => {
+  const start = source.indexOf('function finishRun(');
+  const end = source.indexOf('\nconst TRACE_OK', start);
+  const steps = [{ type: 'trigger', name: 'Start', config: 'old' }, { type: 'memory', name: 'Remember', config: 'key' }, { type: 'approval', name: 'Review', config: '?' }];
+  const snapshot = { steps, workflows: [], memory: [], input: 'old', journal: [] };
+  const run = { id: 'run', status: 'Waiting', waiting: '?' };
+  const state = { runs: [run], memory: Memory.remember([], 'key', 'new') };
+  let details = [{ id: 'run', pending: snapshot }];
+  const context = {
+    state, Memory, Runner, Schema, cut: value => value, MAX_TRACE: 100,
+    compactTrace: trace => trace, readRunDetails: () => details,
+    writeRunDetails: entries => { details = entries; return true; },
+    dropRunDetails() {}, trimRunHistory: runs => runs, save: () => true,
+    currentView: '', render() {}, toast() {},
+  };
+  const decideRun = vm.runInNewContext(`${source.slice(start, end)}\ndecideRun`, context);
+  decideRun(run, true, '');
+  assert.equal(run.status, 'Completed');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'new');
+  run.status = 'Waiting';
+  state.memory = [];
+  details = [{ id: 'run', pending: snapshot }];
+  decideRun(run, false, '');
+  assert.equal(run.status, 'Rejected');
+  assert.equal(Memory.recall(state.memory, 'key').value, 'old');
 });
