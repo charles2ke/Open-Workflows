@@ -1,5 +1,7 @@
 # Open Workflows
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-charles2ke-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/charles2ke)
+
 A browser-based workflow studio for automating repetitive tasks. Design and test
 workflows in the browser; run them for real, on webhooks and schedules, by
 turning on [automation](#automation) on your own server.
