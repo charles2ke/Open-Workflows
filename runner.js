@@ -83,13 +83,14 @@
   const inUrl = value => encodeURIComponent(asText(value).replace(/\p{Surrogate}/gu, '\ufffd'));
   function fillUrl(template, frame) {
     template = text(template).trim();
-    const authority = /^https?:\/\/[^/?#{}\\\s@]+/i.exec(template)?.[0] || '';
+    const normalizeControls = value => value.replace(/[\t\r\n]/g, '');
+    const authority = /^https?:\/\/[^/?#{}\\\s@]+/i.exec(normalizeControls(template))?.[0] || '';
     const beforeQuery = value => value.slice(authority.length).split(/[?#]/, 1)[0];
     const referenceMarker = '__URL_REFERENCE_VALUE__';
-    const maskedTemplate = template.replace(Schema.REFERENCE, referenceMarker);
+    const maskedTemplate = normalizeControls(template.replace(Schema.REFERENCE, referenceMarker));
     const templateSegments = beforeQuery(maskedTemplate).split(/[\\/]/);
     const result = fill(template, frame, inUrl);
-    const resultSegments = beforeQuery(result).split(/[\\/]/);
+    const resultSegments = beforeQuery(normalizeControls(result)).split(/[\\/]/);
     if (templateSegments.some((segment, index) => {
       if (!segment.includes(referenceMarker)) return false;
       const resultSegment = resultSegments[index];

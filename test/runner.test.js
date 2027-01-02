@@ -278,6 +278,9 @@ test('HTTP URL references reject path dot segments but allow query values', () =
     ['https://a.example/{{feedback.a}}{{feedback.b}}/send', { a: '.', b: '.' }],
     ['https://a.example/.{{feedback.a}}/send', { a: '.' }],
     ['https://a.example/%2e{{feedback.a}}/send', { a: '.' }],
+    ['https://a.example/items/.\t{{feedback.a}}/target', { a: '.' }],
+    ['https://a.example/items/%2e\r{{feedback.a}}/target', { a: '.' }],
+    ['https://a.example/items/\n{{feedback.a}}/target', { a: '' }],
     ['https://a.example/x\\{{feedback.a}}/send', { a: '..' }],
     ['https://a.example/users/{{feedback.part/name}}/send', { 'part/name': '..' }],
     ['https://a.example/users/{{feedback.part?name}}/send', { 'part?name': '..' }],
@@ -298,10 +301,21 @@ test('HTTP URL references reject path dot segments but allow query values', () =
     ['https://a.example/users?q={{feedback.part?name}}', { 'part?name': '..' }],
     ['https://a.example/users?q={{feedback.part#name}}', { 'part#name': '..' }],
     ['https://a.example/users?q={{feedback.part\\name}}', { 'part\\name': '..' }],
+    ['https://a.example/items/ok?q=.\t{{feedback}}', '.'],
+    ['https://a.example/items/part\t{{feedback}}/send', '.'],
   ]) {
     const query = [start(typeof input === 'string' ? input : JSON.stringify(input)), step('action', 'Call', '', { kind: 'http', url })];
     assert.match(Runner.runSteps(query).status, /Completed/, url);
   }
+});
+
+test('HTTP actions do not send a normalized dot-segment destination', async () => {
+  const workflow = [start('.'), step('action', 'Delete', '', { kind: 'http', method: 'DELETE', url: 'https://a.example/items/.\t{{feedback}}/target' })];
+  const seen = [];
+  const result = await Runner.runAsync(workflow, undefined, {}, effect => { seen.push(effect); return { ok: true, output: 'sent' }; });
+  assert.equal(result.status, 'Failed');
+  assert.match(result.failure.message, /dot segment/);
+  assert.deepEqual(seen, []);
 });
 
 test('HTTP URL references reject empty path segments but allow empty query values', () => {
