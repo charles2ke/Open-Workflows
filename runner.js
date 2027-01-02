@@ -10,9 +10,8 @@
   const MAX_ITEMS = 100;
   const MAX_EXECUTED = 1000;
   const MAX_TEXT = 100000;
-  const MAX_JOURNAL = 256000;
-  const JOURNAL_FALLBACK = { retry: false };
-  const JOURNAL_RESERVE = MAX_EXECUTED * (Schema.MAX_RETRIES * 2 + 1) * JSON.stringify(JOURNAL_FALLBACK).length;
+  const MAX_JOURNAL_RESPONSES = 256000;
+  const JOURNAL_FALLBACK = { limit: true };
   const MAX_CALL_DEPTH = 5;
   const MAX_WAIT_SECONDS = 3600;
   const list = value => (Array.isArray(value) ? value : []);
@@ -229,6 +228,7 @@
     }
     if (step.type === 'action' && ['http', 'slack', 'email'].includes(step.kind)) {
       const reply = yield { ...effectOf(step, frame), attempt: attempts.count };
+      if (reply.limit) throw new StepError('Action response exceeded the 256,000-character run limit; the action may already have been performed');
       if (!reply.ok) throw new StepError(text(reply.error) || 'The action failed', reply.retry !== false);
       return { output: text(reply.output).slice(0, MAX_TEXT), fields: reply.fields };
     }
@@ -388,14 +388,18 @@
     return { context, run: execute(list(steps), input, context) };
   }
   const finish = (result, context, journal) => ({ ...result, memory: context.memory, remembered: context.remembered, journal });
-  const appendJournal = (journal, reply, size) => {
-    let length = JSON.stringify(reply).length;
-    if (size + length > MAX_JOURNAL - JOURNAL_RESERVE) {
-      reply = JOURNAL_FALLBACK;
-      length = JSON.stringify(reply).length;
+  const appendJournal = (journal, effect, reply, size) => {
+    if (effect.type === 'approval') {
+      reply = { ok: true, approved: Boolean(reply.approved), note: text(reply.note).slice(0, 500) };
+    } else if (effect.type === 'wait') {
+      reply = { ok: true };
+    } else if (!reply.limit) {
+      const length = JSON.stringify(reply).length;
+      if (size + length > MAX_JOURNAL_RESPONSES) reply = JOURNAL_FALLBACK;
+      else size += length;
     }
     journal.push(reply);
-    return [reply, size + length];
+    return [reply, size];
   };
 
   // Previews a workflow: runs the steps and records what each one produced.
@@ -423,7 +427,7 @@
       const effect = next.value;
       if (effect === TURN) { next = run.next(); continue; }
       let reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
-      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, reply, journalSize);
+      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, effect, reply, journalSize);
       next = run.next(reply);
     }
     return finish(next.value, context, journal);
@@ -442,7 +446,7 @@
       const effect = next.value;
       if (effect === TURN) { await new Promise(done => setTimeout(done, 0)); next = run.next(); continue; }
       let reply = known[journal.length] || (effect.type === 'approval' ? { waiting: true } : await act(effect));
-      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, reply, journalSize);
+      if (!reply.waiting) [reply, journalSize] = appendJournal(journal, effect, reply, journalSize);
       next = run.next(reply);
     }
     return finish(next.value, context, journal);

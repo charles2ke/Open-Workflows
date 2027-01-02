@@ -392,13 +392,60 @@ test('approval steps wait and continue without repeating earlier work', async ()
   assert.equal(Runner.runSteps(workflow, 'v1').status, 'Completed', 'live tests simulate an answer');
 });
 
+test('response budget preserves approvals and uses the full allowance on replay', async () => {
+  const workflow = [start('x'), step('action', 'First', '', { kind: 'http', url: 'https://a.example/' }), step('approval', 'Review', 'Approve?'), step('action', 'Second', '', { kind: 'http', url: 'https://a.example/' }), step('approval', 'Again', 'Approve again?')];
+  const response = { ok: true, output: '', fields: { data: 'x'.repeat(120000) } };
+  let calls = 0;
+  const act = () => { calls++; return response; };
+  const first = await Runner.runAsync(workflow, 'x', {}, act);
+  const note = '"'.repeat(500);
+  const second = await Runner.runAsync(workflow, 'x', { journal: [...first.journal, { ok: true, approved: true, note }] }, act);
+  assert.equal(second.status, 'Waiting');
+  assert.equal(second.trace[2].status, 'Approved');
+  assert.equal(second.journal[1].note, note);
+  assert.deepEqual(second.journal[2], response);
+  const complete = await Runner.runAsync(workflow, 'x', { journal: [...second.journal, { ok: true, approved: true, note: 'yes' }] }, act);
+  assert.equal(complete.status, 'Completed');
+  assert.equal(calls, 2);
+  const preview = Runner.runSteps(workflow, 'x', { approvals: 'ask', journal: [...second.journal, { ok: true, approved: true, note: 'yes' }] });
+  assert.equal(preview.status, 'Completed');
+});
+
+test('over-budget responses fail explicitly without repeating actions on replay', async () => {
+  const workflow = [start('x'), step('action', 'Large', '', { kind: 'http', url: 'https://a.example/', retries: '2', onError: 'continue' }), step('action', 'Small', '', { kind: 'http', url: 'https://a.example/' }), step('approval', 'Review', 'Approve?')];
+  let calls = 0;
+  const act = () => (++calls === 1 ? { ok: true, output: 'x'.repeat(256000) } : { ok: true, output: 'small' });
+  const waiting = await Runner.runAsync(workflow, 'x', {}, act);
+  assert.equal(waiting.status, 'Waiting');
+  assert.match(waiting.trace[1].output, /256,000-character run limit.*may already have been performed/);
+  assert.equal(waiting.trace[1].attempts, 1);
+  assert.equal(waiting.trace[2].output, 'small');
+  const resumed = await Runner.runAsync(workflow, 'x', { journal: [...waiting.journal, { ok: true, approved: true, note: '' }] }, act);
+  assert.equal(resumed.status, 'Completed');
+  assert.equal(resumed.trace[1].output, waiting.trace[1].output);
+  assert.equal(calls, 2);
+});
+
+test('action responses use the exact serialized budget even without approval steps', async () => {
+  const workflow = [start('x'), step('action', 'First', '', { kind: 'http', url: 'https://a.example/' }), step('action', 'Second', '', { kind: 'http', url: 'https://a.example/' })];
+  const response = { ok: true, output: '', fields: { data: '' } };
+  response.fields.data = 'x'.repeat(256000 - JSON.stringify(response).length);
+  let calls = 0;
+  const result = await Runner.runAsync(workflow, 'x', {}, () => (++calls === 1 ? response : { ok: true, output: 'sent' }));
+  assert.equal(JSON.stringify(response).length, 256000);
+  assert.equal(result.trace[1].status, 'Done');
+  assert.equal(result.status, 'Failed');
+  assert.match(result.failure.message, /256,000-character run limit/);
+  assert.equal(calls, 2);
+});
+
 test('waiting-run journals stay within the aggregate action-response limit', async () => {
   const workflow = [start('x'), ...Array.from({ length: 990 }, (_, index) => step('action', `Build ${index}`, '', { kind: 'http', url: 'https://a.example/', retries: '1', onError: 'continue' })), step('approval', 'Review', 'Approve?')];
   let calls = 0;
   const act = async () => { calls++; return { ok: true, output: '', fields: { data: 'x'.repeat(100000) } }; };
   const waiting = await Runner.runAsync(workflow, undefined, {}, act);
   assert.equal(waiting.status, 'Waiting');
-  assert.ok(JSON.stringify(waiting.journal).length <= 256000);
+  assert.ok(JSON.stringify(waiting.journal).length <= 256000 + 990 * 16);
   const resumed = await Runner.runAsync(workflow, undefined, { journal: [...waiting.journal, { ok: true, approved: true, note: '' }] }, act);
   assert.equal(resumed.status, 'Completed');
   assert.equal(calls, 990, 'resuming reuses the bounded responses instead of repeating actions');

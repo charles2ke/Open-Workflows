@@ -183,9 +183,11 @@ Then open the **Automation** tab, enter the automation token, and select
   webhook) or send an email (SMTP). Previews in the browser never send anything.
 - **Runs** appear in **Run history** with the input, output, tries and errors of
   every step. Approvals are answered there too. The latest 200 finished runs are
-  kept, and long step texts are shortened. A run retains up to 256 KB of action
-  responses while waiting for approval; a response over that limit is treated
-  as an action failure. Runs of one workflow happen one at a time.
+  kept, and long step texts are shortened. A run retains up to 256,000 serialized
+  characters of action responses while waiting for approval, plus bounded space
+  for decisions and replay bookkeeping. A response over that limit is reported
+  as an action failure, although the action may already have been performed.
+  Runs of one workflow happen one at a time.
 - **Restarts.** Runs waiting for approval continue after a restart. A run that
   was interrupted is marked **Failed** and is not repeated, so an action never
   happens twice by surprise. Runs that had not started yet start after the restart.
