@@ -290,7 +290,7 @@ test('waiting previews checkpoint memory without replaying stale writes', () => 
     dropRunDetails: () => { details = []; },
     trimRunHistory: runs => runs,
     save: () => saveResult,
-    currentView: '', render() {}, toast() {},
+    currentView: '', render() {}, toast() {}, syncStorage() {},
   };
   const { finishRun, decideRun } = vm.runInNewContext(`${source.slice(start, end)}\n({ finishRun, decideRun })`, context);
   finishRun(run, Runner.runSteps(steps, 'old', { approvals: 'ask' }), snapshot);
@@ -298,18 +298,64 @@ test('waiting previews checkpoint memory without replaying stale writes', () => 
   assert.equal(Memory.recall(state.memory, 'key').value, 'old');
   state.memory = Memory.remember(state.memory, 'key', 'new');
   saveResult = false;
-  decideRun(run, true, '');
+  decideRun(run, true, '', run.occurrenceId);
   assert.equal(run.status, 'Waiting');
   assert.equal(Memory.recall(state.memory, 'key').value, 'new');
   assert.equal(details[0].pending.journal.length, 0);
   saveResult = true;
-  decideRun(run, true, '');
+  decideRun(run, true, '', run.occurrenceId);
   assert.equal(run.status, 'Waiting');
   assert.equal(Memory.recall(state.memory, 'key').value, 'after: old');
   state.memory = Memory.remember(state.memory, 'key', 'newer');
-  decideRun(run, true, '');
+  decideRun(run, true, '', run.occurrenceId);
   assert.equal(run.status, 'Completed');
   assert.equal(Memory.recall(state.memory, 'key').value, 'newer');
+});
+
+test('local decisions reject a stale displayed occurrence after another tab advances', () => {
+  for (const steps of [
+    [{ type: 'trigger', name: 'Start', config: 'x' }, { type: 'approval', name: 'First', config: 'Same?' }, { type: 'approval', name: 'Second', config: 'Same?' }],
+    [{ type: 'trigger', name: 'Start', config: 'a\nb' }, { type: 'loop', name: 'Each' }, { type: 'approval', name: 'Review', config: 'Same?' }, { type: 'merge', name: 'Merge' }],
+  ]) {
+    const run = { id: 'run', name: 'Workflow' };
+    const state = { runs: [run], memory: [] };
+    let details = [];
+    let saves = 0;
+    const messages = [];
+    const activity = {};
+    const context = {
+      state, Memory, Runner, Schema, cut: value => value, MAX_TRACE: 100, MAX_DETAILS: 10,
+      compactTrace: trace => trace, readRunDetails: () => details,
+      writeRunDetails: entries => { details = JSON.parse(JSON.stringify(entries)); return true; },
+      dropRunDetails() {}, trimRunHistory: runs => runs,
+      save: () => { saves++; return true; }, syncStorage() {},
+      currentView: '', render() {}, toast: message => messages.push(message),
+      server: null, $: () => activity, date: () => '', badge: () => '', escapeHTML: value => String(value ?? ''),
+    };
+    const start = source.indexOf('function finishRun(');
+    const end = source.indexOf('\nfunction openReplay', start);
+    const { finishRun, decideRun, runRow, renderActivity } = vm.runInNewContext(`${source.slice(start, end)}\n({ finishRun, decideRun, runRow, renderActivity })`, context);
+    finishRun(run, Runner.runSteps(steps, undefined, { approvals: 'ask' }), { steps, workflows: [], memory: [], input: steps[0].config });
+    const displayed = { ...run };
+    assert.match(runRow(displayed, 'local'), /data-occurrence-id="0"/);
+    const legacy = { ...run };
+    delete legacy.occurrenceId;
+    assert.match(runRow(legacy, 'local'), /data-occurrence-id="0"/);
+    decideRun(run, true, '', displayed.occurrenceId);
+    assert.equal(run.status, 'Waiting');
+    assert.notEqual(run.occurrenceId, displayed.occurrenceId);
+    state.runs = [{ ...run }];
+    const before = JSON.stringify(details);
+    const beforeSaves = saves;
+    const row = { dataset: { run: 'run', source: 'local', occurrenceId: displayed.occurrenceId }, querySelector: () => ({ value: '' }) };
+    renderActivity();
+    activity.onclick({ target: { closest: selector => selector === '[data-run]' ? row : selector === '[data-decide]' ? { dataset: { decide: 'yes' } } : null } });
+    assert.equal(JSON.stringify(details), before);
+    assert.equal(saves, beforeSaves);
+    assert.match(messages.at(-1), /approval has changed/i);
+    decideRun(run, true, '', run.occurrenceId);
+    assert.equal(state.runs[0].status, 'Completed');
+  }
 });
 
 test('legacy waiting previews do not overwrite newer memory on approval', () => {
@@ -325,16 +371,16 @@ test('legacy waiting previews do not overwrite newer memory on approval', () => 
     compactTrace: trace => trace, readRunDetails: () => details,
     writeRunDetails: entries => { details = entries; return true; },
     dropRunDetails() {}, trimRunHistory: runs => runs, save: () => true,
-    currentView: '', render() {}, toast() {},
+    currentView: '', render() {}, toast() {}, syncStorage() {},
   };
   const decideRun = vm.runInNewContext(`${source.slice(start, end)}\ndecideRun`, context);
-  decideRun(run, true, '');
+  decideRun(run, true, '', '0');
   assert.equal(run.status, 'Completed');
   assert.equal(Memory.recall(state.memory, 'key').value, 'new');
   run.status = 'Waiting';
   state.memory = [];
   details = [{ id: 'run', pending: snapshot }];
-  decideRun(run, false, '');
+  decideRun(run, false, '', '0');
   assert.equal(run.status, 'Rejected');
   assert.equal(Memory.recall(state.memory, 'key').value, 'old');
 });
@@ -364,6 +410,7 @@ test('approving an older preview keeps memory saved by a later preview', () => {
     currentView: '',
     render() {},
     toast() {},
+    syncStorage() {},
   };
   const { finishRun, decideRun } = vm.runInNewContext(`${source.slice(start, end)}\n;({ finishRun, decideRun })`, context);
   const preview = input => {
@@ -376,7 +423,7 @@ test('approving an older preview keeps memory saved by a later preview', () => {
   const older = preview('old');
   assert.equal(Memory.recall(state.memory, 'last').value, 'old');
   preview('new');
-  decideRun(older, true, '');
+  decideRun(older, true, '', older.occurrenceId);
   assert.equal(older.status, 'Completed');
   assert.equal(Memory.recall(state.memory, 'last').value, 'new');
 });

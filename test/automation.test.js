@@ -185,6 +185,80 @@ test('an approval waits, survives a restart and continues once', async () => {
   } finally { api.server.close(); }
 });
 
+test('approving an older server run preserves memory from a newer completed run', () => withAutomation(async ({ call, finished, dataDir }) => {
+  await call('PUT', '/api/workflows/memory-order', file('Memory order', [
+    step('trigger', 'Start', 'x'), step('memory', 'Remember', 'key'), step('approval', 'Review', 'Continue?'),
+  ]));
+  const older = (await call('POST', '/api/workflows/memory-order/run', { input: 'old' })).body.run;
+  const olderWaiting = await finished(older, 'Waiting');
+  const newer = (await call('POST', '/api/workflows/memory-order/run', { input: 'new' })).body.run;
+  const newerWaiting = await finished(newer, 'Waiting');
+  await call('POST', `/api/runs/${newer}/decision`, { approved: true, occurrenceId: newerWaiting.waiting.occurrenceId });
+  assert.equal((await finished(newer)).status, 'Completed');
+  await call('POST', `/api/runs/${older}/decision`, { approved: true, occurrenceId: olderWaiting.waiting.occurrenceId });
+  assert.equal((await finished(older)).status, 'Completed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'))[0].memory[0].value, 'new');
+}));
+
+test('waiting runs checkpoint memory across approvals and do not replay stale writes after restart', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
+  const steps = [
+    step('trigger', 'Start', 'x'),
+    step('memory', 'Remember', 'key'),
+    step('approval', 'Review', 'Continue?'),
+    step('action', 'Next', 'next'),
+    step('memory', 'Remember next', 'key'),
+    step('approval', 'Review again', 'Continue again?'),
+    step('action', 'Show', '{{memory.key}}'),
+  ];
+  await call('PUT', '/api/workflows/memory-checkpoint', file('Memory checkpoint', steps));
+  const first = (await call('POST', '/api/workflows/memory-checkpoint/run', { input: 'first' })).body.run;
+  const firstWaiting = await finished(first, 'Waiting');
+  const second = (await call('POST', '/api/workflows/memory-checkpoint/run', { input: 'second' })).body.run;
+  const secondFirstWait = await finished(second, 'Waiting');
+  await call('POST', `/api/runs/${second}/decision`, { approved: true, occurrenceId: secondFirstWait.waiting.occurrenceId });
+  const secondWaiting = await finished(second, 'Waiting');
+  await call('POST', `/api/runs/${first}/decision`, { approved: true, occurrenceId: firstWaiting.waiting.occurrenceId });
+  const firstSecondWait = await finished(first, 'Waiting');
+  const publishedFile = path.join(dataDir, 'workflows.json');
+  assert.equal(JSON.parse(fs.readFileSync(publishedFile, 'utf8'))[0].memory[0].value, 'next: first');
+  await restart();
+
+  await call('POST', `/api/runs/${second}/decision`, { approved: true, occurrenceId: secondWaiting.waiting.occurrenceId });
+  const secondResumed = await finished(second);
+  assert.equal(secondResumed.trace[6].output, 'next: second: next: second', 'the resumed run keeps its original memory snapshot');
+  assert.equal(JSON.parse(fs.readFileSync(publishedFile, 'utf8'))[0].memory[0].value, 'next: first', 'replayed writes do not replace a later checkpoint');
+  await call('POST', `/api/runs/${first}/decision`, { approved: true, occurrenceId: firstSecondWait.waiting.occurrenceId });
+  const firstResumed = await finished(first);
+  assert.equal(firstResumed.trace[6].output, 'next: first: next: first');
+  assert.equal(JSON.parse(fs.readFileSync(publishedFile, 'utf8'))[0].memory[0].value, 'next: first');
+}));
+
+test('legacy waiting runs do not overwrite newer memory when resumed', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
+  const steps = [
+    step('trigger', 'Start', 'x'),
+    step('memory', 'Remember', 'key'),
+    step('approval', 'Review', 'Continue?'),
+    step('action', 'Show', '{{memory.key}}'),
+  ];
+  await call('PUT', '/api/workflows/legacy-memory', file('Legacy memory', steps));
+  const first = (await call('POST', '/api/workflows/legacy-memory/run', { input: 'first' })).body.run;
+  const firstWaiting = await finished(first, 'Waiting');
+  const second = (await call('POST', '/api/workflows/legacy-memory/run', { input: 'second' })).body.run;
+  const secondWaiting = await finished(second, 'Waiting');
+  await call('POST', `/api/runs/${second}/decision`, { approved: true, occurrenceId: secondWaiting.waiting.occurrenceId });
+  await finished(second);
+
+  const firstFile = path.join(dataDir, 'runs', `${first}.json`);
+  const saved = JSON.parse(fs.readFileSync(firstFile, 'utf8'));
+  delete saved.memoryCheckpoint;
+  fs.writeFileSync(firstFile, JSON.stringify(saved));
+  await restart();
+  await call('POST', `/api/runs/${first}/decision`, { approved: true, occurrenceId: firstWaiting.waiting.occurrenceId });
+  const resumed = await finished(first);
+  assert.equal(resumed.trace[3].output, 'first: first');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'))[0].memory[0].value, 'second');
+}));
+
 test('a decided run no longer exposes a waiting prompt while queued', async () => {
   let release;
   let started;
@@ -260,7 +334,7 @@ test('a repeated approval step has a different occurrence on each loop round', (
 
 test('server decisions use the occurrence displayed in the row, not refreshed run data', async () => {
   const source = fs.readFileSync(require.resolve('../panels'), 'utf8');
-  const start = source.indexOf('const runRow =');
+  const start = source.indexOf('const runMarkup =');
   const end = source.indexOf('\nfunction openReplay', start);
   const activity = {};
   const calls = [];
@@ -555,6 +629,26 @@ test('failed persistence leaves published workflows and credentials unchanged', 
       const later = await finished(laterRun);
       assert.equal(later.status, 'Completed');
       assert.match(later.trace[1].output, /\(none\)/);
+
+      await call('PUT', '/api/workflows/waiting-memory', file('Waiting memory', [
+        step('trigger', 'Start', 'x'),
+        step('memory', 'Keep', 'pending'),
+        step('approval', 'Review', 'Continue?'),
+      ]));
+      const diskBeforeWaitingMemoryFailure = fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8');
+      fs.mkdirSync(temporary);
+      let waitingMemoryRun;
+      let waitingMemoryFailure;
+      try {
+        waitingMemoryRun = (await call('POST', '/api/workflows/waiting-memory/run', {})).body.run;
+        waitingMemoryFailure = await finished(waitingMemoryRun);
+      } finally {
+        fs.rmSync(temporary, { recursive: true, force: true });
+      }
+      assert.equal(waitingMemoryFailure.status, 'Failed');
+      assert.equal(waitingMemoryFailure.failure.message, 'The run could not be saved');
+      assert.equal(waitingMemoryFailure.waiting, null);
+      assert.equal(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'), diskBeforeWaitingMemoryFailure);
 
       const origin = `http://127.0.0.1:${port}`;
       const credential = value => ({ type: 'http', values: { origin, header: 'X-Key', value } });

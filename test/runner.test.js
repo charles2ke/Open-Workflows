@@ -501,6 +501,22 @@ test('a preview does not list values again that it saved before an approval', ()
   assert.deepEqual(resumed.remembered, [{ key: 'late', value: 'old' }]);
 });
 
+test('a resumed server run excludes replayed memory writes but keeps its original memory for output', async () => {
+  const workflow = [start('old'), step('memory', 'Before', 'early'), step('approval', 'Review', 'Approve?'), step('action', 'Show', '{{memory.state}}')];
+  const memory = [{ key: 'state', value: 'snapshot', at: 'original' }];
+  const waiting = await Runner.runAsync(workflow, undefined, { memory, at: 'run' }, () => ({ ok: true }));
+  assert.deepEqual(waiting.remembered, [{ key: 'early', value: 'old' }]);
+  const resumed = await Runner.runAsync(workflow, undefined, {
+    journal: [...waiting.journal, { ok: true, approved: true }],
+    memory,
+    at: 'run',
+    rememberAfter: waiting.journal.length,
+  }, () => ({ ok: true }));
+  assert.deepEqual(resumed.remembered, []);
+  assert.equal(resumed.trace[3].output, 'snapshot: old');
+  assert.deepEqual(resumed.memory, [{ key: 'early', value: 'old', at: 'run' }, { key: 'state', value: 'snapshot', at: 'original' }]);
+});
+
 test('sub-workflows return their output', () => {
   const helper = { name: 'Helper', steps: [start(), step('action', 'Inner', 'inner'), step('memory', 'Keep', 'key')] };
   const workflow = [start('x'), step('workflow', 'Call', 'helper', { input: '<{{feedback}}>' }), step('action', 'End', 'end')];

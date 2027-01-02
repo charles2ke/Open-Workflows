@@ -106,6 +106,19 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
   const savePublished = () => writeJson(publishedFile, [...published.values()]);
   const runFile = id => path.join(runsDir, `${id}.json`);
   const saveRun = run => writeJson(runFile(run.id), run);
+  const saveRemembered = (item, remembered, at, originalMemory) => {
+    if (!item || !remembered.length) return;
+    const writes = originalMemory
+      ? remembered.filter(({ key }) => JSON.stringify(Memory.recall(originalMemory, key)) === JSON.stringify(Memory.recall(item.memory, key)))
+      : remembered;
+    if (!writes.length) return;
+    const previousMemory = item.memory;
+    for (const { key, value } of writes) item.memory = Memory.remember(item.memory, key, value, { at });
+    try { savePublished(); } catch (error) {
+      item.memory = previousMemory;
+      throw Object.assign(new Error('The run could not be saved'), { persistence: true, cause: error });
+    }
+  };
   const summaryOf = ({ id, workflowId, name, trigger, status, startedAt, finishedAt, waiting, failure, output }) => ({ id, workflowId, name, trigger, status, startedAt, finishedAt, waiting, failure, output: shorten(output) });
   const newest = () => [...runs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   function prune() {
@@ -156,28 +169,51 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       runs.set(run.id, summaryOf(run));
       const { steps, workflows, memory } = run.snapshot;
       const act = effect => (effect.type === 'wait' ? new Promise(resolve => { setTimeout(() => resolve({ ok: true }), effect.ms).unref(); }) : Integrations.perform(effect, name => vault.get(name), options));
-      result = await Runner.runAsync(steps, run.input, { workflows: [...workflows, { name: run.name, steps }], memory, journal: run.journal, at: run.startedAt }, act);
+      const replayOptions = { workflows: [...workflows, { name: run.name, steps }], memory, at: run.startedAt };
+      let memoryCheckpoint = Number.isSafeInteger(run.memoryCheckpoint) && run.memoryCheckpoint >= 0 ? run.memoryCheckpoint : undefined;
+      if (memoryCheckpoint === undefined && run.journal.length) {
+        const priorJournal = run.journal.slice(0, -1);
+        const replay = await Runner.runAsync(steps, run.input, { ...replayOptions, journal: priorJournal, rememberAfter: -1 }, () => {
+          throw new Error('The waiting run does not have a complete journal');
+        });
+        if (replay.status !== 'Waiting' || replay.journal.length !== priorJournal.length) throw new Error('The waiting run could not be replayed safely');
+        saveRemembered(published.get(run.workflowId), replay.remembered, now().toISOString(), memory);
+        memoryCheckpoint = run.memoryCheckpoint = priorJournal.length;
+      }
+      result = await Runner.runAsync(steps, run.input, { ...replayOptions, journal: run.journal, ...(memoryCheckpoint === undefined ? {} : { rememberAfter: memoryCheckpoint }) }, act);
     } catch (error) {
       log.error('Automation run failed:', error);
-      result = { status: 'Failed', output: '', trace: [], failure: { step: '', message: 'The server had a problem during this run' }, remembered: [] };
+      result = { status: 'Failed', output: '', trace: [], failure: { step: '', message: error.persistence ? error.message : 'The server had a problem during this run' }, remembered: [] };
     }
     Object.assign(run, { status: result.error ? 'Failed' : result.status, output: shorten(result.output), trace: compactTrace(result.trace), waiting: result.waiting ?? null, failure: result.error ? { step: '', message: result.error } : result.failure ?? null });
     if (run.status === 'Waiting') {
       run.journal = result.journal;
       // Each accepted decision advances the journal, including in loops and sub-workflows.
       run.waiting.occurrenceId = String(run.journal.length);
+      try {
+        saveRemembered(published.get(run.workflowId), result.remembered, now().toISOString());
+        run.memoryCheckpoint = run.journal.length;
+      } catch (error) {
+        log.error('Automation memory could not be saved:', error);
+        Object.assign(run, {
+          status: 'Failed',
+          output: '',
+          waiting: null,
+          failure: { step: '', message: 'The run could not be saved' },
+          finishedAt: now().toISOString(),
+          snapshot: undefined,
+          journal: undefined,
+          memoryCheckpoint: undefined,
+        });
+        waitingReservations.delete(run.id);
+      }
     }
     else {
-      Object.assign(run, { finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
+      Object.assign(run, { finishedAt: now().toISOString(), snapshot: undefined, journal: undefined, memoryCheckpoint: undefined });
       waitingReservations.delete(run.id);
       const item = published.get(run.workflowId);
       if (item && result.remembered.length) {
-        const previousMemory = item.memory;
-        for (const { key, value } of result.remembered) item.memory = Memory.remember(item.memory, key, value, { at: run.finishedAt });
-        try {
-          savePublished();
-        } catch (error) {
-          item.memory = previousMemory;
+        try { saveRemembered(item, result.remembered, run.finishedAt); } catch (error) {
           log.error('Automation memory could not be saved:', error);
           Object.assign(run, {
             status: 'Failed',
@@ -325,7 +361,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       const finished = all.filter(run => !ACTIVE.includes(run.status) && run.status !== 'Waiting').slice(0, MAX_RUNS);
       return [200, [...unfinished, ...finished].sort((a, b) => b.startedAt.localeCompare(a.startedAt))];
     }],
-    ['GET', /^\/api\/runs\/([^/]+)$/, (request, id) => { found(runs, id); const { snapshot, journal, queueOrder, ...run } = readJson(runFile(id)); return [200, { ...run, input: shorten(run.input) }]; }],
+    ['GET', /^\/api\/runs\/([^/]+)$/, (request, id) => { found(runs, id); const { snapshot, journal, queueOrder, memoryCheckpoint, ...run } = readJson(runFile(id)); return [200, { ...run, input: shorten(run.input) }]; }],
     ['POST', /^\/api\/runs\/([^/]+)\/decision$/, async (request, id) => { found(runs, id); decide(id, await readObject(request)); return [202, {}]; }],
     ['GET', /^\/api\/credentials$/, () => [200, vault.list()]],
     ['PUT', /^\/api\/credentials\/([^/]+)$/, async (request, name) => {

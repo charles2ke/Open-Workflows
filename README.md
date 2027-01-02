@@ -681,7 +681,9 @@ summary it produced:
   up to 1,000 characters; longer values are shortened. When memory is full,
   saving a new key removes the key that was updated longest ago.
 - **On the automation server,** a published workflow has its own memory, separate
-  from the one in the browser.
+  from the one in the browser. Values written before an Approval step are saved
+  when the run waits. Resuming keeps the run's original memory snapshot for
+  replay but does not save those earlier writes again over newer runs' values.
 
 Memory is saved with the workflow in this browser, is not part of saved
 versions (restoring a version does not change it) and is cleared when you
@@ -695,7 +697,9 @@ reset the demo. The memory logic lives in `memory.js` and is covered by
 **Run workflow** adds a preview to **Run history**. **Details** shows the input
 and output of each step, for the latest 10 runs and those waiting for approval.
 **Replay** runs the current version of the workflow again with the same or
-edited input, or opens that input in **Live test**.
+edited input, or opens that input in **Live test**. Approval decisions are tied
+to the displayed prompt. If another tab advances the run first, refresh run
+history before deciding on its next approval.
 
 ### Version history
 

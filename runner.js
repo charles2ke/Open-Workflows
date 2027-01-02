@@ -452,6 +452,7 @@
     while (!next.done) {
       const effect = next.value;
       if (effect === TURN) { await new Promise(done => setTimeout(done, 0)); next = run.next(); continue; }
+      if (effect.type === 'approval' && (options.rememberAfter === undefined ? journal.length < known.length : journal.length === options.rememberAfter)) context.remembered = [];
       let reply = known[journal.length] || (effect.type === 'approval' ? { waiting: true } : await act(effect));
       if (!reply.waiting) [reply, journalSize] = appendJournal(journal, effect, reply, journalSize);
       next = run.next(reply);
