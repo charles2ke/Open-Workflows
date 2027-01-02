@@ -149,6 +149,19 @@ test('scheduled workflows run when due and remember values between runs', () => 
   assert.equal((await finished(runs[0].id)).trace[1].output, 'Before: Before: : hello: hello');
 }));
 
+test('a scheduled workflow does not start another run while awaiting approval', () => withAutomation(async ({ call, finished, clock, tick }) => {
+  const steps = [step('trigger', 'Morning', 'hello', { start: 'schedule', cron: '0 9 * * *' }), step('approval', 'Review', 'Continue?')];
+  await call('PUT', '/api/workflows/digest', file('Digest', steps));
+  clock.now = new Date('2026-12-29T09:00:00Z');
+  tick();
+  const runs = (await call('GET', '/api/runs')).body;
+  assert.equal(runs.length, 1);
+  assert.equal((await finished(runs[0].id)).status, 'Waiting');
+  clock.now = new Date('2026-12-30T09:00:00Z');
+  tick();
+  assert.equal((await call('GET', '/api/runs')).body.length, 1);
+}));
+
 test('an approval waits, survives a restart and continues once', async () => {
   const api = mockApi(() => [200, 'built']);
   const port = await listen(api.server);
@@ -251,6 +264,7 @@ test('runs remain queued until a failure is persisted', async () => {
       const first = (await call('POST', '/api/workflows/slow/run', {})).body.run;
       await started;
       const second = (await call('POST', '/api/workflows/slow/run', {})).body.run;
+      const third = (await call('POST', '/api/workflows/slow/run', {})).body.run;
       fs.mkdirSync(path.join(dataDir, 'runs', `${second}.json.tmp`));
       release();
       await finished(first);
@@ -258,10 +272,12 @@ test('runs remain queued until a failure is persisted', async () => {
 
       assert.equal((await call('GET', '/api/runs')).body.find(run => run.id === second).status, 'Queued');
       assert.equal((await call('GET', `/api/runs/${second}`)).body.status, 'Queued');
+      assert.equal((await call('GET', `/api/runs/${third}`)).body.status, 'Queued');
 
       fs.rmSync(path.join(dataDir, 'runs', `${second}.json.tmp`), { recursive: true, force: true });
       await restart();
       assert.equal((await finished(second)).status, 'Completed');
+      assert.equal((await finished(third)).status, 'Completed');
     }, { log: { error(message) { if (message === 'Automation run could not be saved:') signalSaveFailure(); } } });
   } finally { release?.(); api.close(); }
 });
@@ -278,6 +294,83 @@ test('accepted runs that had not started are started after a restart', () => wit
   assert.equal(result.input, 'later');
   assert.equal(result.trace[1].attempts, 2);
 }));
+
+test('recovered queued runs follow their persisted FIFO order', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
+  const workflow = file('Queue', [step('trigger', 'Start', 'x'), step('memory', 'Remember', 'last')]);
+  await call('PUT', '/api/workflows/workflow-queue', workflow);
+  const published = JSON.parse(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'))[0];
+  const startedAt = '2026-12-29T08:59:30.000Z';
+  const queuedRun = (id, queueOrder, input) => ({
+    id, workflowId: 'workflow-queue', name: 'Queue', trigger: 'manual', status: 'Queued',
+    startedAt, queueOrder, finishedAt: null, input, output: '', waiting: null, failure: null,
+    trace: [], snapshot: { steps: published.file.steps, workflows: published.file.workflows, memory: [] }, journal: [],
+  });
+  const legacy = queuedRun('m-legacy', undefined, 'legacy');
+  legacy.startedAt = '2026-12-29T09:00:00.000Z';
+  delete legacy.queueOrder;
+  fs.writeFileSync(path.join(dataDir, 'runs', 'm-legacy.json'), JSON.stringify(legacy));
+  fs.writeFileSync(path.join(dataDir, 'runs', 'z-earlier.json'), JSON.stringify(queuedRun('z-earlier', 1, 'earlier')));
+  fs.writeFileSync(path.join(dataDir, 'runs', 'a-later.json'), JSON.stringify(queuedRun('a-later', 2, 'later')));
+  await restart();
+  assert.equal((await finished('z-earlier')).status, 'Completed');
+  assert.equal((await finished('a-later')).status, 'Completed');
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'workflows.json'), 'utf8'))[0];
+  assert.equal(saved.memory[0].value, 'later');
+}));
+
+test('published main workflows are available as a fallback sub-workflow', () => withAutomation(async ({ call, finished }) => {
+  const main = file('Main', [
+    step('trigger', 'Start', 'x'),
+    step('workflow', 'Call helper', 'Helper'),
+  ], [{
+    name: 'Helper',
+    steps: [
+      step('trigger', 'Start', 'x'),
+      step('workflow', 'Call main', 'Main'),
+    ],
+  }]);
+  assert.equal((await call('PUT', '/api/workflows/main', main)).status, 200);
+  const id = (await call('POST', '/api/workflows/main/run', {})).body.run;
+  const result = await finished(id);
+  assert.equal(result.status, 'Failed');
+  assert.match(result.failure.message, /levels deep/);
+}));
+
+test('queued workflows that can wait reserve capacity toward the waiting limit', async () => {
+  let signalStarted;
+  let release;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+  const api = http.createServer((request, response) => {
+    release = () => response.end('ok');
+    signalStarted();
+  });
+  const port = await listen(api);
+  try {
+    await withAutomation(async ({ call, finished, dataDir, restart }) => {
+      const approvalSteps = [step('trigger', 'Start', 'x'), step('approval', 'Review', 'Continue?')];
+      await call('PUT', '/api/workflows/limit', file('Limit', [
+        step('trigger', 'Start', 'x'),
+        step('action', 'Call', '', { kind: 'http', url: `http://127.0.0.1:${port}/` }),
+        step('approval', 'Review', 'Continue?'),
+      ]));
+      for (let index = 0; index < 199; index++) {
+        const id = `waiting-${index}`;
+        fs.writeFileSync(path.join(dataDir, 'runs', `${id}.json`), JSON.stringify({
+          id, workflowId: `old-${index}`, name: 'Old', trigger: 'manual', status: 'Waiting',
+          startedAt: `2026-12-29T08:00:${String(index % 60).padStart(2, '0')}.000Z`,
+          finishedAt: null, input: 'x', output: '', waiting: { message: 'Continue?' }, failure: null,
+          trace: [], snapshot: { steps: approvalSteps, workflows: [], memory: [] }, journal: [],
+        }));
+      }
+      await restart();
+      const first = (await call('POST', '/api/workflows/limit/run', {})).body.run;
+      await started;
+      assert.equal((await call('POST', '/api/workflows/limit/run', {})).status, 429);
+      release();
+      assert.equal((await finished(first)).status, 'Waiting');
+    });
+  } finally { release?.(); api.close(); }
+});
 
 test('requests end when a server switches protocols or never answers', async () => {
   const api = net.createServer(socket => { socket.on('error', () => {}).once('data', data => { if (data.includes('/switch')) socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n'); }); });

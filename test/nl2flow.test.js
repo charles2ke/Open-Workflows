@@ -61,6 +61,22 @@ test('create: builds several steps from one instruction in order', () => {
   assert.match(result.message, /^Added 4 steps: /);
 });
 
+test('create: explicit leading step types take precedence over task keywords', () => {
+  for (const [prompt, types] of [
+    ['add a loop over the output', ['loop', 'merge']],
+    ['add an approval step if feedback is negative', ['approval']],
+    ['add a code step for a message', ['code']],
+    ['add a code step if output is empty', ['code']],
+    ['add an approval step if output is empty', ['approval']],
+  ]) {
+    const result = run(prompt, { name: '', steps: [] });
+    assert.equal(result.ok, true, prompt);
+    assert.deepEqual(result.workflow.steps.map(step => step.type), types, prompt);
+  }
+  assert.equal(NL2Flow.typeOf('loop over the output'), 'action');
+  assert.equal(NL2Flow.findStep([{ id: 'a', type: 'action', name: 'Notify' }], 'loop over the output').index, 0);
+});
+
 test('create: refuses a duplicate error path', () => {
   const existing = { name: '', steps: [
     { id: 't', type: 'trigger', name: 'Start' },
@@ -136,6 +152,17 @@ test('delete: removes the referenced step and selects a neighbour', () => {
     { id: 'f', type: 'agent', name: 'Finish' },
   ] });
   assert.deepEqual(names(wordSubstring), ['Lasting']);
+});
+
+test('delete: removing an error path removes its handler steps', () => {
+  const source = { name: 'W', steps: [
+    { id: 'start', type: 'trigger', name: 'Start' },
+    { id: 'error', type: 'error', name: 'On error' },
+    { id: 'alert', type: 'action', name: 'Alert' },
+  ] };
+  const result = run('delete the error path', source);
+  assert.deepEqual(result.workflow.steps.map(step => step.id), ['start']);
+  assert.match(result.message, /handler steps/);
 });
 
 test('reports instructions it cannot apply instead of guessing', () => {

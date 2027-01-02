@@ -142,6 +142,14 @@ const nestedWorkflows = workflows => {
 };
 const workflowRenameBlocker = (workflow, workflows) => nestedWorkflows(workflows).find(item => item.steps?.some(step => step.type === 'workflow' && Schema.sameName(step.config, workflow.name)));
 const workflowNameConflict = (name, workflow, workflows) => nestedWorkflows(workflows).find(item => item !== workflow && Schema.sameName(item.name, name));
+const workflowNameError = (name, workflow, workflows) => {
+  if (workflowNameConflict(name, workflow, workflows)) return 'Another workflow already has this name';
+  if (!Schema.sameName(name, workflow.name)) {
+    const caller = workflowRenameBlocker(workflow, workflows);
+    if (caller) return `Cannot rename this workflow while “${caller.name}” calls it`;
+  }
+  return '';
+};
 // Adds an imported file or template to the library and opens it.
 function addImported(imported) {
   syncStorage({ adopt: true });
@@ -189,9 +197,21 @@ function renderLibrary() {
     if (item) libraryAction(button.dataset.library, item);
   };
 }
+const duplicateWorkflow = item => {
+  const name = uniqueName(item.name);
+  return newWorkflow({
+    name,
+    tags: [...item.tags],
+    steps: item.steps.map(step => ({
+      ...step,
+      id: id(),
+      ...(step.type === 'workflow' && Schema.sameName(step.config, item.name) ? { config: name } : {}),
+    })),
+  });
+};
 async function libraryAction(action, item) {
   if (action === 'open') { if (item === state) { currentView = 'editor'; render(); } else switchTo(item); }
-  if (action === 'copy') { if (switchTo(newWorkflow({ name: uniqueName(item.name), tags: [...item.tags], steps: item.steps.map(step => ({ ...step, id: id() })) }))) toast('Workflow duplicated'); }
+  if (action === 'copy') { if (switchTo(duplicateWorkflow(item))) toast('Workflow duplicated'); }
   if (action === 'delete') {
     if (!await confirmed(`Delete “${item.name}” with its versions, run history and memory? This cannot be undone.`)) return;
     // Another tab can have changed or deleted it while the question was open.
@@ -219,11 +239,8 @@ async function libraryAction(action, item) {
       item = allWorkflows().find(workflow => workflow.id === item.id);
       if (!item) { $('#modal').close(); renderLibraryList(); toast('This workflow was deleted in another tab'); return; }
       const workflows = allWorkflows();
-      if (workflowNameConflict(name, item, workflows)) { toast('Another workflow already has this name'); return; }
-      if (!Schema.sameName(name, item.name)) {
-        const caller = workflowRenameBlocker(item, workflows);
-        if (caller) { toast(`Cannot rename this workflow while “${caller.name}” calls it`); return; }
-      }
+      const nameError = workflowNameError(name, item, workflows);
+      if (nameError) { toast(nameError); return; }
       item.name = name;
       item.tags = Schema.cleanTags($('#library-tags').value.split(','));
       if (item === state) changed();
@@ -563,17 +580,16 @@ async function askModel(prompt) {
       return at === -1 ? step : { ...step, id: free.splice(at, 1)[0].id };
     });
     const proposal = { name: result.workflow.name, steps };
-    if (workflowNameConflict(proposal.name, state, allWorkflows())) throw new Error('The proposed name is already used by another workflow');
-    if (!Schema.sameName(proposal.name, state.name)) {
-      const caller = workflowRenameBlocker(state, allWorkflows());
-      if (caller) throw new Error(`Cannot rename this workflow while “${caller.name}” calls it`);
-    }
+    const nameError = workflowNameError(proposal.name, state, allWorkflows());
+    if (nameError) throw new Error(nameError);
     const diff = Versions.diffWorkflows(state, proposal);
     if (!Versions.hasChanges(diff)) { reply.textContent = 'The AI model suggested no changes.'; return; }
     reply.textContent = `Suggested: ${Versions.summarizeChanges(diff)}.`;
     openModal('Apply these changes?', `<p>Suggested by the AI model. Review the current and proposed settings before applying them. You can undo them afterwards.</p>${aiChangeDetails(state, proposal)}<div class="embed-actions"><button class="button secondary" id="ai-cancel">Cancel</button><button class="button primary" id="ai-apply">Apply</button></div>`);
     $('#ai-cancel').onclick = () => $('#modal').close();
     $('#ai-apply').onclick = () => {
+      const nameError = workflowNameError(proposal.name, state, allWorkflows());
+      if (nameError) { reply.classList.add('error'); reply.textContent = nameError; return; }
       $('#modal').close();
       Object.assign(state, proposal);
       if (!state.steps.some(step => step.id === selectedId)) selectedId = state.steps[0]?.id;

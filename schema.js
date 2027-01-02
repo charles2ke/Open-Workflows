@@ -36,7 +36,7 @@
   // (config). All values are text; a missing setting means the first option.
   const only = (key, ...values) => step => values.includes(step[key] || '');
   const remote = only('kind', 'http', 'slack', 'email');
-  const canRetry = step => step.type === 'workflow' || (step.type === 'action' && remote(step));
+  const canRetry = step => step.type === 'action' && remote(step);
   const PREVIEW = { key: 'preview', label: 'In previews', options: [['', 'Pretend it works'], ['fail_once', 'Fail the first try'], ['fail', 'Always fail']], when: remote };
   const FIELDS = {
     trigger: [
@@ -118,6 +118,7 @@
   // Removes a step. Its Otherwise and Merge steps go with a branch or loop, so
   // the steps inside stay and the workflow can still run.
   function removeStep(steps, index) {
+    if (list(steps)[index]?.type === 'error') return list(steps).slice(0, index);
     const block = structure(steps).blocks.get(index);
     const removed = new Set([index, block?.otherwise, block?.end]);
     return list(steps).filter((_, at) => !removed.has(at));
@@ -143,8 +144,9 @@
   const referencesIn = value => [...text(value).matchAll(REFERENCE)].map(match => match[1].trim());
   // The texts of a step in which references are replaced.
   function templatesOf(step) {
-    const values = step.type === 'condition' ? [step.left, step.right]
-      : step.type === 'action' ? (remote(step) ? [step.url, step.body, step.to, step.subject, step.message] : [step.config])
+    const operator = Object.hasOwn(OPERATORS, step.operator || '') ? step.operator : 'not_empty';
+    const values = step.type === 'condition' ? [step.left, ...(NO_VALUE.includes(operator) ? [] : [step.right])]
+      : step.type === 'action' ? (step.kind === 'http' ? [step.url, step.body] : step.kind === 'slack' ? [step.message] : step.kind === 'email' ? [step.to, step.subject, step.message] : [step.config])
         : step.type === 'loop' || step.type === 'approval' ? [step.config]
           : step.type === 'workflow' ? [step.input] : [];
     return values.map(text);
@@ -230,7 +232,19 @@
     const one = item => ({ name: text(item.name), tags: cleanTags(item.tags), steps: list(item.steps).map(exportStep) });
     const used = dependencies(workflow.steps, workflows).filter(item => item !== workflow);
     if (used.length > MAX_WORKFLOWS) throw new Error(`A workflow can include up to ${MAX_WORKFLOWS} sub-workflows. Reduce the number it calls, including indirect calls`);
-    return { format: FORMAT, version: FORMAT_VERSION, ...one(workflow), workflows: used.map(one) };
+    const data = { format: FORMAT, version: FORMAT_VERSION, ...one(workflow), workflows: used.map(one) };
+    for (const item of [data, ...data.workflows]) {
+      if (item.steps.length > MAX_STEPS) throw new Error(`“${item.name}” has more than ${MAX_STEPS} steps`);
+      for (const [index, step] of item.steps.entries()) {
+        if (Object.values(step).some(value => typeof value === 'string' && value.length > MAX_FIELD)) {
+          throw new Error(`Step ${index + 1} of “${item.name}” has too much text`);
+        }
+      }
+    }
+    const serialized = JSON.stringify(data, null, 2);
+    if (serialized.length > MAX_FILE) throw new Error('The file is too large');
+    importWorkflow(serialized);
+    return data;
   }
 
   const reject = message => { throw new Error(message); };

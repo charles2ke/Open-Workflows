@@ -61,12 +61,14 @@
     template = text(template);
     const reference = new RegExp(Schema.REFERENCE.source, Schema.REFERENCE.flags);
     const parts = [];
+    const values = new Map();
     let length = 0;
     let last = 0;
     for (const match of template.matchAll(reference)) {
       const literal = template.slice(last, match.index);
+      if (!values.has(match[1])) values.set(match[1], resolve(match[1], frame));
       const replacement = text(encode(
-        resolve(match[1], frame),
+        values.get(match[1]),
         literal,
       ));
       length += literal.length + replacement.length;
@@ -115,7 +117,7 @@
   function test(step, frame) {
     const operator = Object.hasOwn(Schema.OPERATORS, step.operator || '') ? step.operator : 'not_empty';
     const left = (text(step.left).trim() ? fill(step.left, frame) : frame.variables.feedback).trim();
-    const right = fill(step.right, frame).trim();
+    const right = ['empty', 'not_empty'].includes(operator) ? '' : fill(step.right, frame).trim();
     const [a, b] = [left.toLowerCase(), right.toLowerCase()];
     const number = value => {
       if (!value || !Number.isFinite(Number(value))) throw new StepError(`“${value.slice(0, 80)}” is not a number`);

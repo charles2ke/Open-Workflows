@@ -150,6 +150,9 @@ test('conditions test values', () => {
   assert.equal(check('{{feedback}}', 'contains', 'y').output, 'Condition not met: {{feedback}} contains “y” is not true.');
   assert.equal(check('{{feedback}}', 'greater', '1').failure.message, '“x” is not a number');
   assert.match(check('{{feedback}}', 'matches', '(').failure.message, /pattern is not valid/);
+  assert.equal(check('', 'not_empty', '{{missing}}').status, 'Completed');
+  assert.equal(check('', 'empty', '{{missing}}', '').status, 'Completed');
+  assert.equal(check('', 'equals', '{{missing}}').status, 'Failed');
 });
 
 test('branches run one path and join again', () => {
@@ -363,6 +366,31 @@ test('many empty JSON body references are expanded without rescanning prefixes',
   assert.deepEqual(JSON.parse(seen[0].body), { a: '' });
 });
 
+test('repeated references parse the input once per expansion', () => {
+  const input = JSON.stringify({ value: 'x', padding: 'x'.repeat(95000) });
+  const original = JSON.parse;
+  let count = 0;
+  JSON.parse = (...args) => { if (args[0] === input) count++; return original(...args); };
+  try {
+    const result = Runner.runSteps([start(input), step('action', 'Call', '', { kind: 'http', url: 'https://a.example/', body: '{{feedback.value}}'.repeat(5000) })]);
+    assert.equal(result.status, 'Completed');
+    assert.equal(count, 1);
+  } finally {
+    JSON.parse = original;
+  }
+});
+
+test('reference expansion uses fresh values on later steps', async () => {
+  const action = name => step('action', name, '', { kind: 'http', url: 'https://a.example/', body: '{{output.value}}/{{output.value}}' });
+  const bodies = [];
+  const result = await Runner.runAsync([start('{"value":"old"}'), action('First'), action('Second')], undefined, {}, effect => {
+    bodies.push(effect.body);
+    return { ok: true, output: '{"value":"new"}' };
+  });
+  assert.equal(result.status, 'Completed');
+  assert.deepEqual(bodies, ['old/old', 'new/new']);
+});
+
 test('failed steps are retried, then use the error path', () => {
   const call = settings => step('action', 'Call', '', { kind: 'http', url: 'https://a.example/', retries: '2', ...settings });
   const workflow = settings => [start('x'), call(settings), step('action', 'After', 'after'), step('error', 'On error'), step('action', 'Report', '{{error.step}}: {{error.message}}')];
@@ -483,6 +511,23 @@ test('sub-workflows return their output', () => {
   assert.match(Runner.runSteps(workflow, undefined, {}).failure.message, /no workflow named “helper”/);
   const endless = { name: 'Helper', steps: workflow };
   assert.match(Runner.runSteps(workflow, undefined, { workflows: [endless] }).failure.message, /levels deep/);
+});
+
+test('a failed sub-workflow does not repeat earlier successful actions', async () => {
+  const helper = { name: 'Helper', steps: [
+    start(),
+    step('action', 'Order', '', { kind: 'http', url: 'https://a.example/order' }),
+    step('action', 'Notify', '', { kind: 'http', url: 'https://a.example/notify', retries: '1' }),
+  ] };
+  const workflow = [start('x'), step('workflow', 'Call', 'Helper', { retries: '2' })];
+  const calls = [];
+  const result = await Runner.runAsync(workflow, undefined, { workflows: [helper] }, effect => {
+    if (effect.type === 'wait') return { ok: true };
+    calls.push(effect.url);
+    return effect.url.endsWith('/order') ? { ok: true, output: 'ordered' } : { ok: false, error: 'temporary failure', retry: true };
+  });
+  assert.equal(result.status, 'Failed');
+  assert.deepEqual(calls, ['https://a.example/order', 'https://a.example/notify', 'https://a.example/notify']);
 });
 
 test('the debugger pauses inside branches and loops', () => {

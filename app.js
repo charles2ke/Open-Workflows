@@ -179,6 +179,12 @@ function updateUndoButtons() {
 function timeTravel(direction) {
   const earlier = undoLog[direction]();
   if (!earlier) return;
+  const nameError = workflowNameError(earlier.name, state, allWorkflows());
+  if (nameError) {
+    undoLog[direction === 'undo' ? 'redo' : 'undo']();
+    toast(nameError);
+    return;
+  }
   const focus = document.activeElement?.id;
   Object.assign(state, earlier);
   if (!state.steps.some(step => step.id === selectedId)) selectedId = state.steps[0]?.id;
@@ -346,6 +352,9 @@ function renderEditor(focusId) {
   const showProblem = problem => { const element = $('#step-problem'); if (element.textContent !== problem) element.textContent = problem; };
   showProblem(layoutOf(state.steps)[index].problem);
   const edit = (field, value) => {
+    if (step.type === 'condition' && field === 'otherwise' && (step.otherwise === 'branch') !== (value === 'branch')) {
+      changeConditionBranch(state.steps, index, value === 'branch');
+    }
     if (value === '' && !['name', 'description', 'config'].includes(field)) delete step[field];
     else step[field] = value;
     changed(`${step.id}/${field}`);
@@ -363,7 +372,7 @@ function renderEditor(focusId) {
     element.addEventListener('input', () => {
       edit(field, element.value);
       // Choosing an option can show or hide other settings.
-      if (element.tagName === 'SELECT' || field === 'retries') { const shown = Schema.fieldsOf(step).map(item => item.key).join(); if (shown !== settings.map(item => item.key).join() || field === 'kind') renderEditor(`setting-${field}`); }
+      if (element.tagName === 'SELECT' || field === 'retries') { const shown = Schema.fieldsOf(step).map(item => item.key).join(); if (shown !== settings.map(item => item.key).join() || field === 'kind' || field === 'otherwise') renderEditor(`setting-${field}`); }
     });
   };
   ['name', 'description', 'config'].forEach(field => { const element = $(`#step-${field}`); if (element) watch(element, field); });
@@ -401,6 +410,15 @@ function moveStep(index, direction) {
   [state.steps[index], state.steps[target]] = [state.steps[target], state.steps[index]];
   changed();
   save(); render();
+}
+function changeConditionBranch(steps, index, branch) {
+  if (branch) {
+    const [name, description, config] = NL2Flow.TEMPLATES.merge;
+    steps.splice(index + 1, 0, { id: id(), type: 'merge', name, description, config });
+  } else {
+    const block = Schema.structure(steps).blocks.get(index);
+    for (const at of [block?.end, block?.otherwise].filter(Number.isInteger).sort((a, b) => b - a)) steps.splice(at, 1);
+  }
 }
 // Adds one or more kinds of steps. They go after the selected step when it is
 // part of a branch, loop or error path, and otherwise at the end.
@@ -565,6 +583,8 @@ document.addEventListener('click', async event => {
   if (restore) {
     const version = Versions.findVersion(state.versions, restore.dataset.restore);
     if (version) {
+      const nameError = workflowNameError(typeof version.name === 'string' ? version.name : state.name, state, allWorkflows());
+      if (nameError) { toast(nameError); return; }
       const backup = Versions.restoreVersion(state, version.id, { id: id() });
       selectedId = state.steps[0]?.id;
       changed();
@@ -642,6 +662,8 @@ $('#prompt-form').onsubmit = event => {
   const result = NL2Flow.interpret($('#prompt').value, state, { id });
   reply.classList.toggle('error', !result.ok);
   if (!result.ok) { reply.textContent = result.error; return; }
+  const nameError = workflowNameError(result.workflow.name ?? state.name, state, allWorkflows());
+  if (nameError) { reply.classList.add('error'); reply.textContent = nameError; return; }
   $('#prompt').value = '';
   state.name = result.workflow.name;
   state.steps = result.workflow.steps;
@@ -664,14 +686,22 @@ function changeZoom(value) { zoom = Math.max(70, Math.min(120, value)); applyZoo
 $('#zoom-in').onclick = () => changeZoom(zoom + 10);
 $('#zoom-out').onclick = () => changeZoom(zoom - 10);
 $('#fit-canvas').onclick = $('#fit-button').onclick = () => changeZoom(100);
+function resetWorkflow() {
+  const nameError = workflowNameError(defaults.name, state, allWorkflows());
+  if (nameError) { toast(nameError); return false; }
+  const previous = state;
+  state = cleanWorkflow({ ...copy(defaults), id: state.id });
+  const saved = save();
+  if (saved) {
+    undoLog.reset(state); selectedId = 'summarize'; evaluation = null; testInput = null; breakpoints = new Set(); debugLimit = null;
+    dropRunDetails(previous.runs);
+  } else state = previous;
+  render('step-summarize');
+  toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');
+  return saved;
+}
 $('#reset-button').onclick = async () => {
-  if (await confirmed('Reset this workflow to the demo? This removes its steps, versions, run history and memory. Other workflows in your library do not change.')) {
-    dropRunDetails(state.runs);
-    state = cleanWorkflow({ ...copy(defaults), id: state.id }); undoLog.reset(state); selectedId = 'summarize'; evaluation = null; testInput = null; breakpoints = new Set(); debugLimit = null;
-    const saved = save();
-    render('step-summarize');
-    toast(saved ? 'Demo reset' : 'Changes not saved. Check browser storage.');
-  }
+  if (await confirmed('Reset this workflow to the demo? This removes its steps, versions, run history and memory. Other workflows in your library do not change.')) resetWorkflow();
 };
 $('#help-button').onclick = $('#header-help').onclick = () => openModal('Welcome to Open Workflows', '<p>Select a step on the canvas to edit it. Add steps with the button or describe a change to the assistant: it can add steps (“add a condition after step 1”), show them (“show the steps”), update them (“rename step 2 to Triage”, “move the condition up”) and delete them (“delete the last step”). Run workflow creates a local preview; it does not call an AI model or send messages. Use results of earlier steps with references such as {{output}} or {{summarize_feedback}}. Undo and redo with Ctrl+Z and Ctrl+Shift+Z. Find templates and your other workflows in the Library, share or export with Share, and publish to your own server in Automation. Memory steps remember a value between runs; view, edit and clear it in the Memory tab. Save versions and view your run history in this browser.</p>');
 $('#embed-button').onclick = () => {

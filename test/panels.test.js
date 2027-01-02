@@ -8,6 +8,7 @@ const Memory = require('../memory');
 const Runner = require('../runner');
 
 const source = fs.readFileSync(require.resolve('../panels'), 'utf8');
+const appSource = fs.readFileSync(require.resolve('../app'), 'utf8');
 const start = source.indexOf('const AI_SETTING_LABELS =');
 const end = source.indexOf('\n// Asks the server\'s model', start);
 const renderChanges = vm.runInNewContext(`${source.slice(start, end)}\naiChangeDetails`, {
@@ -65,7 +66,7 @@ test('AI confirmation shows complete added and removed settings as escaped text'
 test('workflow rename checks block callers and duplicate names', () => {
   const start = source.indexOf('const nestedWorkflows =');
   const end = source.indexOf('\n// Adds an imported file', start);
-  const checks = vm.runInNewContext(`${source.slice(start, end)}\n({ workflowRenameBlocker, workflowNameConflict })`, { Schema });
+  const checks = vm.runInNewContext(`${source.slice(start, end)}\n({ workflowRenameBlocker, workflowNameConflict, workflowNameError })`, { Schema });
   const target = { name: 'Helper', steps: [] };
   const caller = { name: 'Main', steps: [{ type: 'workflow', config: ' helper ' }] };
   const unrelated = { name: 'Other', steps: [] };
@@ -77,6 +78,84 @@ test('workflow rename checks block callers and duplicate names', () => {
   target.steps = [];
   assert.equal(checks.workflowNameConflict(' helper ', target, [target, duplicate]), duplicate);
   assert.equal(checks.workflowNameConflict('New name', target, [target, caller]), undefined);
+  assert.match(checks.workflowNameError(' helper ', target, [target, duplicate]), /already has this name/);
+  assert.match(checks.workflowNameError('New name', target, [target, caller]), /calls it/);
+  assert.equal(checks.workflowNameError('New name', target, [target, unrelated]), '');
+});
+
+test('duplicate remaps a workflow self-call to the new workflow name', () => {
+  const start = source.indexOf('const duplicateWorkflow =');
+  const end = source.indexOf('\nasync function libraryAction', start);
+  const duplicateWorkflow = vm.runInNewContext(`${source.slice(start, end)}\nduplicateWorkflow`, {
+    Schema,
+    uniqueName: name => `${name} copy`,
+    newWorkflow: workflow => workflow,
+    id: (() => { let next = 0; return () => `copy-${++next}`; })(),
+  });
+  const duplicate = duplicateWorkflow({
+    name: 'Helper',
+    tags: ['tag'],
+    steps: [
+      { id: 'self', type: 'workflow', config: ' helper ' },
+      { id: 'other', type: 'workflow', config: 'Other' },
+    ],
+  });
+  assert.equal(duplicate.name, 'Helper copy');
+  assert.deepEqual(duplicate.steps.map(step => step.config), ['Helper copy', 'Other']);
+  assert.notEqual(duplicate.steps[0].id, 'self');
+});
+
+test('changing condition branching maintains matching markers and inner steps', () => {
+  const start = appSource.indexOf('function changeConditionBranch(');
+  const end = appSource.indexOf('\n// Adds one or more kinds of steps', start);
+  const change = vm.runInNewContext(`${appSource.slice(start, end)}\nchangeConditionBranch`, {
+    Schema,
+    NL2Flow: { TEMPLATES: { merge: ['Merge', '', ''] } },
+    id: () => 'new-merge',
+  });
+  const steps = [{ id: 'check', type: 'condition', name: 'Check' }, { id: 'after', type: 'action' }];
+  change(steps, 0, true);
+  steps[0].otherwise = 'branch';
+  assert.deepEqual(steps.map(step => step.type), ['condition', 'merge', 'action']);
+  steps.splice(1, 0, { id: 'inner', type: 'action' }, { id: 'else', type: 'else' }, { id: 'fallback', type: 'action' });
+  change(steps, 0, false);
+  delete steps[0].otherwise;
+  assert.deepEqual(steps.map(step => step.id), ['check', 'inner', 'fallback', 'after']);
+  assert.equal(Schema.structure(steps).problems.length, 0);
+});
+
+test('reset drops run details only after the workflow save succeeds', () => {
+  const start = appSource.indexOf('function resetWorkflow()');
+  const end = appSource.indexOf("\n$('#reset-button').onclick", start);
+  let state = { id: 'workflow', runs: [{ id: 'run' }] };
+  let saved = true;
+  const events = [];
+  const { resetWorkflow, getState } = vm.runInNewContext(`${appSource.slice(start, end)}\n({ resetWorkflow, getState: () => state })`, {
+    defaults: { name: 'Demo', steps: [], runs: [], versions: [], memory: [] },
+    state,
+    workflowNameError: () => '',
+    allWorkflows: () => [],
+    toast: message => events.push(message),
+    copy: value => JSON.parse(JSON.stringify(value)),
+    cleanWorkflow: value => value,
+    undoLog: { reset() {} },
+    selectedId: '', evaluation: null, testInput: null, breakpoints: new Set(), debugLimit: null,
+    save: () => { events.push('save'); return saved; },
+    dropRunDetails: runs => events.push(['drop', runs]),
+    render() {},
+  });
+
+  assert.equal(resetWorkflow(), true);
+  assert.deepEqual(events.map(event => Array.isArray(event) ? event[0] : event), ['save', 'drop', 'Demo reset']);
+  assert.equal(events[1][1][0].id, 'run');
+  events.length = 0;
+  getState().runs = [{ id: 'preserved' }];
+  const before = getState();
+  saved = false;
+  assert.equal(resetWorkflow(), false);
+  assert.equal(getState(), before);
+  assert.equal(getState().runs[0].id, 'preserved');
+  assert.deepEqual(events, ['save', 'Changes not saved. Check browser storage.']);
 });
 
 test('a failed completed-run save retains its pending approval details', () => {

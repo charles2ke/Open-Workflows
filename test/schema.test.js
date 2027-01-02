@@ -32,6 +32,13 @@ test('finds blocks, depth and the error path', () => {
   assert.equal(Schema.endOf(branching()), 8);
 });
 
+test('removing an error path removes its handler rather than running it unconditionally', () => {
+  const steps = branching();
+  const withoutHandler = Schema.removeStep(steps, 8);
+  assert.deepEqual(withoutHandler.map(item => item.name), steps.slice(0, 8).map(item => item.name));
+  assert.equal(Schema.structure(withoutHandler).errorAt, -1);
+});
+
 test('keeps Otherwise and Merge inside blocks on the error path', () => {
   const steps = [
     step('trigger', 'Start'),
@@ -127,6 +134,50 @@ test('exports only applicable action settings, including in sub-workflows', () =
   assert.deepEqual(outputs(Runner.runSteps(imported.steps, 'input', { workflows: imported.workflows })), outputs(Runner.runSteps([{ ...step('trigger', 'Start') }, local, step('workflow', 'Call', 'Helper')], 'input', { workflows: [helper] })));
 });
 
+test('preserves legacy import and export settings', () => {
+  const workflow = {
+    name: 'Main',
+    steps: [
+      step('trigger', 'Manual', '', { cron: '0 9 * * *' }),
+      step('condition', 'Check', '', { operator: 'empty', right: 'stale comparison' }),
+      step('action', 'Local', 'visible', { retries: '2', retryDelay: '3' }),
+      step('workflow', 'Call', 'Helper', { retries: '2', retryDelay: '3' }),
+    ],
+  };
+  const exported = Schema.exportWorkflow(workflow);
+  assert.deepEqual(exported.steps.map(item => Object.keys(item)), [
+    ['type', 'name', 'description', 'config', 'cron'],
+    ['type', 'name', 'description', 'config', 'operator', 'right'],
+    ['type', 'name', 'description', 'config'],
+    ['type', 'name', 'description', 'config', 'retries', 'retryDelay'],
+  ]);
+  const imported = Schema.importWorkflow({
+    ...exported,
+    steps: exported.steps.map((item, index) => index === 2 ? { ...item, retries: '2', retryDelay: '3' } : item),
+  });
+  assert.equal(imported.steps[0].cron, '0 9 * * *');
+  assert.equal(imported.steps[1].right, 'stale comparison');
+  assert.equal(imported.steps[2].retries, '2');
+  assert.equal(imported.steps[3].retries, '2');
+});
+
+test('checks references only in templates used by a step', () => {
+  const steps = [
+    step('trigger', 'Start'),
+    step('condition', 'Check', '', { operator: 'empty', right: '{{missing}}' }),
+    step('condition', 'Legacy', '', { operator: 'unknown', right: '{{missing}}' }),
+    step('action', 'Slack', '', { kind: 'slack', credential: 'workspace', message: '{{feedback}}', url: '{{missing}}', body: '{{missing}}', to: '{{missing}}', subject: '{{missing}}' }),
+    step('action', 'GET', '', { kind: 'http', method: 'GET', url: 'https://example.com', body: '{{missing}}', message: '{{missing}}' }),
+  ];
+  assert.deepEqual(messages(steps), ['{{missing}} does not match a step or variable']);
+});
+
+test('sub-workflows do not expose retry settings', () => {
+  const call = step('workflow', 'Call', 'Helper', { retries: '5', retryDelay: '300' });
+  assert.equal(Schema.fieldsOf(call).some(field => field.key === 'retries'), false);
+  assert.equal(Schema.fieldsOf(call).some(field => field.key === 'retryDelay'), false);
+});
+
 test('exports no more sub-workflows than import accepts', () => {
   const dependencies = count => Array.from({ length: count }, (_, index) => ({
     name: `Helper ${index}`,
@@ -146,6 +197,23 @@ test('exports no more sub-workflows than import accepts', () => {
   );
 });
 
+test('exports reject workflows beyond the import limits', () => {
+  const start = step('trigger', 'Start');
+  assert.throws(() => Schema.exportWorkflow({ name: 'Main', steps: Array(501).fill(start) }), /more than 500 steps/);
+  const helper = { name: 'Helper', steps: Array(501).fill(start) };
+  assert.throws(() => Schema.exportWorkflow({ name: 'Main', steps: [start, step('workflow', 'Call', 'Helper')] }, [helper]), /more than 500 steps/);
+  assert.throws(() => Schema.exportWorkflow({ name: 'Main', steps: [start, step('action', 'Long', 'x'.repeat(100001))] }), /too much text/);
+  const many = { name: 'Main', steps: [start, ...Array.from({ length: 499 }, (_, i) => step('action', `Long ${i}`, 'x'.repeat(3901)))] };
+  const serializedData = { format: 'open-workflows', version: 1, name: many.name, tags: [], steps: many.steps.map(Schema.exportStep), workflows: [] };
+  assert.ok(JSON.stringify(serializedData).length <= Schema.MAX_FILE);
+  assert.ok(JSON.stringify(serializedData, null, 2).length > Schema.MAX_FILE);
+  assert.throws(() => Schema.exportWorkflow(many), /too large/);
+  assert.throws(() => Schema.exportWorkflow({
+    name: 'Main',
+    steps: [start, step('action', 'HTTP', '', { kind: 'http', url: 'https://example.com', method: 'TRACE' })],
+  }), /unknown method/);
+});
+
 test('rejects malformed files', () => {
   const good = () => Schema.exportWorkflow({ name: 'W', steps: [step('trigger', 'T')] });
   const change = edit => { const data = good(); edit(data); return JSON.stringify(data); };
@@ -157,6 +225,7 @@ test('rejects malformed files', () => {
     [change(data => { data.name = ''; }), /no name/],
     [change(data => { data.steps = []; }), /no steps/],
     [change(data => { data.steps = Array(501).fill(data.steps[0]); }), /more than 500/],
+    [change(data => { data.extra = 'x'.repeat(Schema.MAX_FILE); }), /too large/],
     [change(data => { data.workflows = Array(21).fill({ name: 'Helper', steps: data.steps }); }), /invalid list of workflows/],
     [change(data => { data.steps[0].type = 'shell'; }), /unknown type/],
     [change(data => { data.steps[0].type = '__proto__'; }), /unknown type/],

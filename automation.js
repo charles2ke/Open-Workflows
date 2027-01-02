@@ -97,9 +97,11 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
   const options = { allowPrivate, ca };
   const runs = new Map();
   const queues = new Map();
+  const waitingReservations = new Set();
   const nextRuns = new Map();
   let timer = null;
   let stopping = false;
+  let nextQueueOrder = 0;
 
   const savePublished = () => writeJson(publishedFile, [...published.values()]);
   const runFile = id => path.join(runsDir, `${id}.json`);
@@ -119,12 +121,17 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (!/^[\w-]+\.json$/.test(file)) continue;
     let run;
     try { run = readJson(path.join(runsDir, file)); } catch (error) { log.error(`Skipping a run that cannot be read: ${error.message}`); continue; }
+    if (Number.isSafeInteger(run.queueOrder) && run.queueOrder > 0 && run.queueOrder > nextQueueOrder) nextQueueOrder = run.queueOrder;
     if (run.status === 'Queued') queued.push(run);
     else if (ACTIVE.includes(run.status)) {
       // It is not repeated, because its actions may already have been performed.
       const message = 'The server stopped during this run. It was not repeated';
       Object.assign(run, { status: 'Failed', failure: { step: '', message }, finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
       saveRun(run);
+    }
+    if (run.status === 'Waiting' || run.status === 'Queued' || run.status === 'Running') {
+      const steps = [...(run.snapshot?.steps || []), ...(run.snapshot?.workflows || []).flatMap(workflow => workflow.steps || [])];
+      if (steps.some(step => step.type === 'approval')) waitingReservations.add(run.id);
     }
     runs.set(run.id, summaryOf(run));
   }
@@ -145,7 +152,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       runs.set(run.id, summaryOf(run));
       const { steps, workflows, memory } = run.snapshot;
       const act = effect => (effect.type === 'wait' ? new Promise(resolve => { setTimeout(() => resolve({ ok: true }), effect.ms).unref(); }) : Integrations.perform(effect, name => vault.get(name), options));
-      result = await Runner.runAsync(steps, run.input, { workflows, memory, journal: run.journal, at: run.startedAt }, act);
+      result = await Runner.runAsync(steps, run.input, { workflows: [...workflows, { name: run.name, steps }], memory, journal: run.journal, at: run.startedAt }, act);
     } catch (error) {
       log.error('Automation run failed:', error);
       result = { status: 'Failed', output: '', trace: [], failure: { step: '', message: 'The server had a problem during this run' }, remembered: [] };
@@ -154,6 +161,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (run.status === 'Waiting') run.journal = result.journal;
     else {
       Object.assign(run, { finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
+      waitingReservations.delete(run.id);
       const item = published.get(run.workflowId);
       if (item && result.remembered.length) {
         const previousMemory = item.memory;
@@ -180,19 +188,24 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
   // Runs of one workflow happen one after another, so they see each other's memory.
   function enqueue(run, prepare = () => {}) {
     const queue = queues.get(run.workflowId) || { length: 0, last: Promise.resolve() };
+    if (queue.blocked) throw new HttpError(503, 'Runs of this workflow are paused because a run could not be saved; restart the server to recover');
     queue.length++;
     queues.set(run.workflowId, queue);
-    queue.last = queue.last.then(() => { if (stopping) return undefined; prepare(); return execute(run); }).catch(error => {
+    queue.last = queue.last.then(() => { if (stopping || queue.blocked) return undefined; prepare(); return execute(run); }).catch(error => {
+      queue.blocked = true;
       log.error('Automation run could not be saved:', error);
-    }).finally(() => { if (--queue.length === 0) queues.delete(run.workflowId); });
+    }).finally(() => { if (--queue.length === 0 && !queue.blocked) queues.delete(run.workflowId); });
   }
+  const mayWait = item => [item.file, ...item.file.workflows].some(workflow => workflow.steps.some(step => step.type === 'approval'));
   function startRun(item, trigger, input) {
     if (stopping) throw new HttpError(503, 'The server is shutting down');
+    if (queues.get(item.id)?.blocked) throw new HttpError(503, 'Runs of this workflow are paused because a run could not be saved; restart the server to recover');
     if ((queues.get(item.id)?.length || 0) >= MAX_QUEUED) throw new HttpError(429, 'Too many runs are waiting to start');
-    if ([...runs.values()].filter(run => run.status === 'Waiting').length >= MAX_WAITING) throw new HttpError(429, 'Too many runs are waiting for approval');
+    if (mayWait(item) && waitingReservations.size >= MAX_WAITING) throw new HttpError(429, 'Too many runs are waiting for approval');
     const { steps, workflows } = item.file;
-    const run = { id: crypto.randomUUID(), workflowId: item.id, name: item.file.name, trigger, status: 'Queued', startedAt: now().toISOString(), finishedAt: null, input: input ?? steps[0].config, output: '', waiting: null, failure: null, trace: [], snapshot: { steps, workflows, memory: [] }, journal: [] };
+    const run = { id: crypto.randomUUID(), workflowId: item.id, name: item.file.name, trigger, status: 'Queued', startedAt: now().toISOString(), queueOrder: ++nextQueueOrder, finishedAt: null, input: input ?? steps[0].config, output: '', waiting: null, failure: null, trace: [], snapshot: { steps, workflows, memory: [] }, journal: [] };
     saveRun(run);
+    if (mayWait(item)) waitingReservations.add(run.id);
     runs.set(run.id, summaryOf(run));
     enqueueNew(run);
     return run.id;
@@ -200,7 +213,12 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
   const enqueueNew = run => enqueue(run, () => { run.snapshot.memory = published.get(run.workflowId)?.memory || []; });
   // Runs that were accepted but had not started when the server stopped. A run
   // with a journal continues after an approval and keeps the memory it had.
-  for (const run of queued.sort((a, b) => a.startedAt.localeCompare(b.startedAt))) (run.journal.length ? enqueue : enqueueNew)(run);
+  const hasQueueOrder = run => Number.isSafeInteger(run.queueOrder) && run.queueOrder > 0;
+  for (const run of queued.sort((a, b) => {
+    if (hasQueueOrder(a) !== hasQueueOrder(b)) return hasQueueOrder(a) ? 1 : -1;
+    if (hasQueueOrder(a) && a.queueOrder !== b.queueOrder) return a.queueOrder - b.queueOrder;
+    return a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id);
+  })) (run.journal.length ? enqueue : enqueueNew)(run);
 
   // Starts scheduled runs that are due. Times missed while the server was
   // stopped are skipped, and so is a time when the previous run is not finished.
@@ -209,7 +227,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       if (!at || at > now()) continue;
       const item = published.get(id);
       nextRuns.set(id, Cron.next(item.file.steps[0].cron, now()));
-      if (queues.has(id)) { log.error(`Skipped a scheduled run of “${item.file.name}” because the previous run is not finished`); continue; }
+      if (queues.has(id) || [...runs.values()].some(run => run.workflowId === id && run.status === 'Waiting')) { log.error(`Skipped a scheduled run of “${item.file.name}” because the previous run is not finished`); continue; }
       try { startRun(item, 'schedule'); } catch (error) { log.error(`Could not start a scheduled run: ${error.message}`); }
     }
   }
@@ -223,8 +241,9 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (!/^[\w-]{1,64}$/.test(id)) throw new HttpError(400, 'The workflow id is not valid');
     let imported;
     try { imported = Schema.importWorkflow(body); } catch (error) { throw new HttpError(400, error.message); }
+    const availableWorkflows = [...imported.workflows, imported];
     for (const workflow of [imported, ...imported.workflows]) {
-      const [problem] = Schema.problems(workflow.steps, { workflows: imported.workflows });
+      const [problem] = Schema.problems(workflow.steps, { workflows: availableWorkflows });
       if (problem) throw new HttpError(422, `“${workflow.name}”, step ${problem.index + 1}: ${problem.message}`);
     }
     const existing = published.get(id);
@@ -241,11 +260,13 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (typeof approved !== 'boolean' || typeof note !== 'string') throw new HttpError(400, 'Send approved (true or false) and an optional note');
     if (stopping) throw new HttpError(503, 'The server is shutting down');
     if (runs.get(id)?.status !== 'Waiting') throw new HttpError(409, 'This run is not waiting for a decision');
+    if (queues.get(runs.get(id).workflowId)?.blocked) throw new HttpError(503, 'Runs of this workflow are paused because a run could not be saved; restart the server to recover');
     const run = readJson(runFile(id));
     run.journal.push({ ok: true, approved, note: note.slice(0, 500) });
     // Saved as queued first, so the decision cannot be given twice.
     run.status = 'Queued';
     run.waiting = null;
+    run.queueOrder = ++nextQueueOrder;
     saveRun(run);
     runs.set(id, summaryOf(run));
     enqueue(run);
@@ -295,7 +316,7 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       const finished = all.filter(run => !ACTIVE.includes(run.status) && run.status !== 'Waiting').slice(0, MAX_RUNS);
       return [200, [...unfinished, ...finished].sort((a, b) => b.startedAt.localeCompare(a.startedAt))];
     }],
-    ['GET', /^\/api\/runs\/([^/]+)$/, (request, id) => { found(runs, id); const { snapshot, journal, ...run } = readJson(runFile(id)); return [200, { ...run, input: shorten(run.input) }]; }],
+    ['GET', /^\/api\/runs\/([^/]+)$/, (request, id) => { found(runs, id); const { snapshot, journal, queueOrder, ...run } = readJson(runFile(id)); return [200, { ...run, input: shorten(run.input) }]; }],
     ['POST', /^\/api\/runs\/([^/]+)\/decision$/, async (request, id) => { found(runs, id); decide(id, await readObject(request)); return [202, {}]; }],
     ['GET', /^\/api\/credentials$/, () => [200, vault.list()]],
     ['PUT', /^\/api\/credentials\/([^/]+)$/, async (request, name) => {

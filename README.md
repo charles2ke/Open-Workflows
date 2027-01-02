@@ -228,7 +228,9 @@ several replicas and leaves automation off.
 - **Webhook addresses are secrets.** Anyone who has one can start the workflow.
 - **Outgoing requests.** Private and local addresses are blocked unless
   `ALLOW_PRIVATE_NETWORK` is on, redirects are not followed, and an HTTP
-  credential is only sent to the server address saved with it. Referenced URL
+  credential is only sent to the server address saved with it. Credentials,
+  Slack webhooks and AI keys require HTTPS, except when private networking is
+  enabled and the destination resolves to a private or local address. Referenced URL
   path segments must not resolve to an empty value, `.` or `..`.
 - **Run data is not encrypted.** Inputs and outputs are stored as plain JSON in
   `DATA_DIR`; protect the folder.
@@ -491,10 +493,12 @@ Step metadata such as `output`, `input`, `status`, `error` and `children` takes
 precedence over a same-named JSON field. To address JSON explicitly, use
 `{{step_name.output.field}}`, for example `{{fetch.output.id}}`.
 
-**Errors.** Steps that can fail have a number of retries (the wait doubles each
-time) and can continue despite an error. Otherwise the error path runs, with
+**Errors.** Outgoing actions can retry (the wait doubles each time), and steps
+that can fail can continue despite an error. Otherwise the error path runs, with
 `{{error.step}}` and `{{error.message}}`. To try this without a server, set
-**In previews** of an action to fail once or always.
+**In previews** of an action to fail once or always. Retries apply to individual
+outgoing actions, not to an entire sub-workflow, so earlier actions are not repeated.
+Deleting an Error path also deletes its handler steps.
 
 Steps with a problem, such as a missing Merge, are marked on the canvas and
 listed under **Evaluations**.

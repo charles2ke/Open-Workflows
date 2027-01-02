@@ -21,6 +21,9 @@ for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0',
 for (const [address, prefix] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16]]) blocked.addSubnet(address, prefix, 'ipv6');
 const globalV6 = new net.BlockList();
 globalV6.addSubnet('2000::', 3, 'ipv6');
+const privateAddresses = new net.BlockList();
+for (const [address, prefix] of [['10.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]]) privateAddresses.addSubnet(address, prefix, 'ipv4');
+for (const [address, prefix] of [['::1', 128], ['fc00::', 7], ['fe80::', 10]]) privateAddresses.addSubnet(address, prefix, 'ipv6');
 
 function isPublicAddress(address) {
   const family = net.isIP(address);
@@ -29,11 +32,17 @@ function isPublicAddress(address) {
   return family === 6 && globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
 }
 const PRIVATE = 'The address is in a private network, which this server does not allow';
+const HTTPS_REQUIRED = 'Credentials require HTTPS unless the destination is private or local';
+const isPrivateAddress = address => {
+  const family = net.isIP(address);
+  return family !== 0 && privateAddresses.check(address, family === 4 ? 'ipv4' : 'ipv6');
+};
 // Checks the addresses a name resolves to at the time of connecting, so a name
 // cannot pass a check and then point somewhere else.
-const lookupFor = allowPrivate => (hostname, options, callback) => dns.lookup(hostname, options, (error, result, family) => {
+const lookupFor = (allowPrivate, privateOnly = false) => (hostname, options, callback) => dns.lookup(hostname, options, (error, result, family) => {
   if (error) return callback(error);
   const addresses = Array.isArray(result) ? result.map(item => item.address) : [result];
+  if (privateOnly && (!addresses.length || !addresses.every(isPrivateAddress))) return callback(Object.assign(new Error(HTTPS_REQUIRED), { blocked: true }));
   if (!allowPrivate && !addresses.every(isPublicAddress)) return callback(Object.assign(new Error(PRIVATE), { blocked: true }));
   return callback(null, result, family);
 });
@@ -44,14 +53,17 @@ function checkHost(hostname, allowPrivate) {
 }
 
 // Sends one request without following redirects. Resolves to { status, body }.
-function send(address, { method = 'GET', headers = {}, body = '', allowPrivate = false, timeout = TIMEOUT } = {}) {
+function send(address, { method = 'GET', headers = {}, body = '', allowPrivate = false, timeout = TIMEOUT, credentialed = false } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(address);
     checkHost(url.hostname, allowPrivate);
+    const privateOnly = credentialed && url.protocol === 'http:';
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (credentialed && url.protocol !== 'https:' && (!privateOnly || !allowPrivate || (net.isIP(host) && !isPrivateAddress(host)))) throw Object.assign(new Error(HTTPS_REQUIRED), { blocked: true });
     const payload = Buffer.from(body);
     const client = url.protocol === 'https:' ? https : http;
     const request = client.request(url, {
-      method, agent: false, lookup: lookupFor(allowPrivate),
+      method, agent: false, lookup: lookupFor(allowPrivate, privateOnly),
       headers: { 'User-Agent': 'Open-Workflows', Accept: '*/*', ...headers, ...(payload.length || !['GET', 'DELETE'].includes(method) ? { 'Content-Length': payload.length } : {}) },
     }, response => {
       const chunks = [];
@@ -83,23 +95,37 @@ async function sendHttp(effect, credential, options) {
     if (new URL(effect.url).origin !== credential.origin) return failed(`The credential can only be used for ${credential.origin}`, false);
     headers[credential.header] = credential.value;
   }
-  const { status, body } = await send(effect.url, { ...options, method: effect.method, headers, body: effect.body });
+  const { status, body } = await send(effect.url, { ...options, method: effect.method, headers, body: effect.body, credentialed: !!credential });
   if (status >= 200 && status < 300) return { ok: true, output: body.slice(0, MAX_OUTPUT), fields: { status_code: status } };
   const detail = body.trim().replace(/\s+/g, ' ').slice(0, 200);
   return failed(`The server answered ${status}${status >= 300 && status < 400 ? ' (redirects are not followed)' : detail ? `: ${detail}` : ''}`, temporary(status));
 }
 
 async function sendSlack(effect, credential, options) {
-  const { status, body } = await send(credential.url, { ...options, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: effect.message.slice(0, 40000) }) });
+  const { status, body } = await send(credential.url, { ...options, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: effect.message.slice(0, 40000) }), credentialed: true });
   return status >= 200 && status < 300 ? { ok: true, output: 'Message posted' } : failed(`Slack answered ${status}: ${body.trim().slice(0, 100)}`, temporary(status));
 }
 
 const ADDRESS = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+$/;
-const encodeWord = value => (/^[\x20-\x7e]*$/.test(value) ? value : (value.match(/[\s\S]{1,14}/gu) || []).map(part => `=?UTF-8?B?${Buffer.from(part).toString('base64')}?=`).join('\r\n '));
+const validAddress = value => ADDRESS.test(value) && Buffer.byteLength(value) <= 254;
+function encodeWord(value) {
+  if (/^[\x20-\x7e]*$/.test(value)) return value;
+  const parts = [];
+  let part = '';
+  let bytes = 0;
+  for (const char of value) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > 42) { parts.push(part); part = ''; bytes = 0; }
+    part += char;
+    bytes += size;
+  }
+  if (part) parts.push(part);
+  return parts.map(text => `=?UTF-8?B?${Buffer.from(text).toString('base64')}?=`).join('\r\n ');
+}
 
 function buildMessage({ from, to, subject, message }, { id = crypto.randomUUID(), date = new Date() } = {}) {
   return [
-    `From: <${from}>`, `To: ${to.map(address => `<${address}>`).join(', ')}`, `Subject: ${encodeWord(subject.slice(0, 200))}`,
+    `From: <${from}>`, `To: ${to.map(address => `<${address}>`).join(',\r\n ')}`, `Subject: ${encodeWord(subject.slice(0, 200).replace(/[\uD800-\uDBFF]$/, ''))}`,
     `Date: ${date.toUTCString().replace('GMT', '+0000')}`, `Message-ID: <${id}@${from.split('@')[1]}>`,
     'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '',
     ...(Buffer.from(message).toString('base64').match(/.{1,76}/g) || ['']),
@@ -150,7 +176,8 @@ const connected = (socket, event) => new Promise((resolve, reject) => { socket.o
 
 async function sendEmail(effect, credential, { allowPrivate = false, timeout = TIMEOUT, ca } = {}) {
   const to = effect.to.split(',').map(address => address.trim()).filter(Boolean);
-  if (!to.length || to.length > 50 || !to.every(address => ADDRESS.test(address))) return failed('The To field needs one or more email addresses, separated by commas', false);
+  if (!to.length || to.length > 50 || !to.every(validAddress)) return failed('The To field needs one or more email addresses, separated by commas', false);
+  if (!validAddress(credential.from)) return failed('The sender address is not valid', false);
   const { host, port, security } = credential;
   checkHost(host, allowPrivate);
   let socket = net.connect({ host, port: Number(port), lookup: lookupFor(allowPrivate) });
@@ -207,6 +234,8 @@ function checkCredential(type, values, { allowPrivate = false } = {}) {
     try { url = new URL(value); } catch { throw new Error(`${label} is not a web address`); }
     if (url.username || url.password) throw new Error(`${label} cannot contain a user name or password`);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && allowPrivate)) throw new Error(`${label} must start with https://`);
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (url.protocol === 'http:' && net.isIP(host) && !isPrivateAddress(host)) throw new Error(HTTPS_REQUIRED);
     return url;
   };
   if (type === 'http') {
@@ -224,7 +253,7 @@ function checkCredential(type, values, { allowPrivate = false } = {}) {
     if (!/^\d+$/.test(result.port) || Number(result.port) < 1 || Number(result.port) > 65535) throw new Error('The port is not valid');
     if (!['tls', 'starttls', 'none'].includes(result.security)) throw new Error('The encryption is not valid');
     if (result.security === 'none' && result.user) throw new Error('A user name and password can only be used with encryption');
-    if (!ADDRESS.test(result.from)) throw new Error('The sender address is not valid');
+    if (!validAddress(result.from)) throw new Error('The sender address is not valid');
     return result;
   }
   throw new Error('The credential type is not known');
@@ -265,7 +294,7 @@ async function assist({ prompt, workflow }, credential, options = {}) {
   const { status, body } = await send(credential.url, {
     ...options, timeout: options.timeout || AI_TIMEOUT, method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: ['Bearer', credential.key].join(' ') },
-    body: JSON.stringify({ model: credential.model, messages: [{ role: 'system', content: instructions }, { role: 'user', content: `Workflow:\n${JSON.stringify({ name: workflow.name, steps })}\n\nInstruction:\n${prompt}` }] }),
+    body: JSON.stringify({ model: credential.model, messages: [{ role: 'system', content: instructions }, { role: 'user', content: `Workflow:\n${JSON.stringify({ name: workflow.name, steps })}\n\nInstruction:\n${prompt}` }] }), credentialed: true,
   });
   if (status < 200 || status >= 300) throw new Error(`The AI service answered ${status}`);
   let answer;

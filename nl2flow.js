@@ -39,6 +39,7 @@
     ['else', /\b(otherwise|else)\b/],
     ['code', /\b(code|javascript|script|transform)\b/],
   ];
+  const LEADING_TYPE = /^(?:(?:a|an|the|another)\s+)?(conditions?|branches|branch|actions?|notifications?|messages?|e-?mails?|triggers?|webhooks?|memory|memories|(?:ai\s+)?agents?|approvals?|loops?|sub-?\s?workflows?|error\s+(?:path|handler|handling)|merge|otherwise|else|code|javascript|script)\b/i;
   const RULE = /^(?:continue\s+)?(?:(?:if|when|that|whether)\s+)?(?:the\s+)?(feedback|output|\{\{[^{}]+\}\})\s+(is not empty|is empty|does not contain|contains|does not equal|equals|is greater than|is more than|is less than|matches pattern|matches)\s*(.*)$/i;
   const RULE_OPERATORS = { 'is not empty': '', 'is empty': 'empty', 'does not contain': 'not_contains', contains: 'contains', 'does not equal': 'not_equals', equals: 'equals', 'is greater than': 'greater', 'is more than': 'greater', 'is less than': 'less', 'matches pattern': 'matches', matches: 'matches' };
   const VERBS = [
@@ -167,9 +168,10 @@
       rest = rest.replace(/\bat\s+the\s+(?:end|bottom)\b/i, ' ').trim();
     }
     let name = null;
+    const explicitType = rest.match(LEADING_TYPE)?.[1];
     // “a condition if feedback contains "urgent"”: the quote is a value, not a name.
     const ruleText = rest.match(/\b(?:if|when|that|whether)\s+(.+)$/i);
-    const rule = ruleText && typeOf(rest.slice(0, ruleText.index)) === 'condition' ? parseRule(ruleText[1].replace(new RegExp(QUOTE, 'g'), (_, n) => `"${quotes[n]}"`)) : null;
+    const rule = ruleText && (explicitType ? typeOf(explicitType) : typeOf(rest.slice(0, ruleText.index))) === 'condition' ? parseRule(ruleText[1].replace(new RegExp(QUOTE, 'g'), (_, n) => `"${quotes[n]}"`)) : null;
     const ruleWords = rule ? `Continue if ${ruleText[1].replace(new RegExp(QUOTE, 'g'), (_, n) => quotes[n])}` : '';
     if (rule) rest = rest.slice(0, ruleText.index);
     const quoted = rest.match(QUOTE);
@@ -183,7 +185,7 @@
     const kindPhrase = rest.split(/\b(?:to|for|that|which)\b/i, 1)[0];
     const kindType = typeOf(kindPhrase);
     const intent = rest.match(/\b(?:memory|memories|remember\w*|recall\w*|actions?|notif\w*|messages?|send\w*|e-?mail\w*|slack|post\w*)\b/i);
-    const type = kindType || (intent && typeOf(intent[0])) || typeOf(rest) || (name && typeOf(name));
+    const type = (explicitType && typeOf(explicitType)) || kindType || (intent && typeOf(intent[0])) || typeOf(rest) || (name && typeOf(name));
     if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition, notification or memory.` };
     const branches = type === 'condition' && /\bbranch(?:es|ing)?\b/i.test(rest);
     let [defaultName, description, config] = TEMPLATES[type];
@@ -332,7 +334,7 @@
     if (found.error) return { ok: false, error: found.error };
     const step = workflow.steps[found.index];
     const steps = Schema.removeStep(workflow.steps, found.index);
-    const more = steps.length < workflow.steps.length - 1 ? ' and the steps that closed it' : '';
+    const more = steps.length < workflow.steps.length - 1 ? (step.type === 'error' ? ' and its handler steps' : ' and the steps that closed it') : '';
     return { ok: true, action: 'delete', changed: true, workflow: { ...workflow, steps }, selectedId: steps[Math.min(found.index, steps.length - 1)]?.id ?? null, message: `Deleted ${quoteMark(step.name)}${more}.` };
   }
 
