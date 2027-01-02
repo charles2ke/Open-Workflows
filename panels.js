@@ -346,7 +346,7 @@ function decideRun(run, approved, note) {
   const pending = readRunDetails().find(entry => entry.id === run.id)?.pending;
   if (!pending) { toast('The details of this run are no longer available'); return; }
   const options = { ...pending, approvals: 'ask' };
-  const previous = pending.memoryCheckpointed ? [] : Runner.runSteps(pending.steps, pending.input, options).remembered.filter(({ key }) =>
+  const previous = pending.memoryCheckpointed ? [] : Runner.runSteps(pending.steps, pending.input, { ...options, rememberAfter: -1 }).remembered.filter(({ key }) =>
     JSON.stringify(Memory.recall(pending.memory, key)) === JSON.stringify(Memory.recall(state.memory, key)));
   const result = Runner.runSteps(pending.steps, pending.input, { ...options, journal: [...pending.journal, { ok: true, approved, note }], rememberAfter: pending.journal.length });
   result.remembered = [...previous, ...result.remembered];

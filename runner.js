@@ -427,7 +427,9 @@
     while (!next.done) {
       const effect = next.value;
       if (effect === TURN) { next = run.next(); continue; }
-      if (effect.type === 'approval' && journal.length === options.rememberAfter) context.remembered = [];
+      // A preview saves what it remembered when it starts to wait. Saving that
+      // again after the decision could replace values saved by later previews.
+      if (effect.type === 'approval' && (options.rememberAfter === undefined ? journal.length < known.length : journal.length === options.rememberAfter)) context.remembered = [];
       let reply = known[journal.length] || (effect.type === 'approval' && options.approvals === 'ask' ? { waiting: true } : simulate(effect));
       if (!reply.waiting) [reply, journalSize] = appendJournal(journal, effect, reply, journalSize);
       next = run.next(reply);
