@@ -63,6 +63,53 @@ test('AI confirmation shows complete added and removed settings as escaped text'
   assert.doesNotMatch(html, /<img src=x>/);
 });
 
+test('AI Apply rejects workflow changes made while the confirmation is open', async () => {
+  for (const mode of ['adopted', 'already adopted', 'unsaved', 'memory', 'versions', 'local', 'unchanged', 'moved to library']) {
+    const state = { id: 'workflow', name: 'Original', steps: [{ id: 'step', type: 'agent', name: 'Step' }] };
+    let stored = JSON.stringify(state);
+    let library = '[]';
+    let versions = null;
+    let saves = 0;
+    const elements = Object.fromEntries(['#assistant-reply', '#prompt-form button', '#ai-cancel', '#ai-apply', '#modal', '#prompt'].map(key => [key, {
+      classList: { add() {}, remove() {} },
+      close() {},
+    }]));
+    const context = {
+      state, selectedId: 'step', currentView: 'editor', Versions,
+      $: selector => elements[selector],
+      readStorage: () => [stored, versions, library],
+      syncStorage: () => {
+        if (mode === 'adopted') Object.assign(state, JSON.parse(stored));
+      },
+      api: async () => ({ workflow: { name: 'Proposed', steps: state.steps } }),
+      Schema: { exportWorkflow: workflow => workflow, importWorkflow: workflow => workflow },
+      id: () => 'new', workflowNameError: () => '', allWorkflows: () => [state],
+      openModal() {}, aiChangeDetails: () => '', changed() {}, render() {},
+      save: () => { saves++; return true; }, NOT_SAVED: 'Not saved',
+    };
+    const askModel = vm.runInNewContext(`${source.slice(source.indexOf('function aiStoredWorkflow'))}\naskModel`, context);
+    await askModel('change the name');
+    if (mode === 'adopted' || mode === 'already adopted' || mode === 'unsaved') stored = JSON.stringify({ ...state, name: 'Other tab' });
+    if (mode === 'memory') stored = JSON.stringify({ ...state, memory: [{ key: 'other', value: 'tab' }] });
+    if (mode === 'versions') versions = JSON.stringify([{ id: 'new-version', steps: [] }]);
+    if (mode === 'already adopted') Object.assign(state, JSON.parse(stored));
+    if (mode === 'local') state.name = 'Local edit';
+    if (mode === 'moved to library') {
+      library = JSON.stringify([state]);
+      stored = JSON.stringify({ id: 'another-workflow', name: 'Another', steps: [] });
+    }
+    elements['#ai-apply'].onclick();
+    if (mode === 'unchanged' || mode === 'moved to library') {
+      assert.equal(state.name, 'Proposed');
+      assert.equal(saves, 1);
+    } else {
+      assert.notEqual(state.name, 'Proposed');
+      assert.equal(saves, 0);
+      assert.match(elements['#assistant-reply'].textContent, /workflow changed/i);
+    }
+  }
+});
+
 test('workflow rename checks block callers and duplicate names', () => {
   const start = source.indexOf('const nestedWorkflows =');
   const end = source.indexOf('\n// Adds an imported file', start);

@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
+const vm = require('node:vm');
 const { createServer } = require('../server');
 const { createAutomation, fromEnvironment } = require('../automation');
 const Integrations = require('../integrations');
@@ -173,8 +174,9 @@ test('an approval waits, survives a restart and continues once', async () => {
       const waiting = await finished(run);
       assert.deepEqual([waiting.status, waiting.waiting.message], ['Waiting', 'Ship v2?']);
       await restart();
-      assert.equal((await call('POST', `/api/runs/${run}/decision`, { approved: 'yes' })).status, 400);
-      const answers = await Promise.all([call('POST', `/api/runs/${run}/decision`, { approved: true, note: 'go' }), call('POST', `/api/runs/${run}/decision`, { approved: true })]);
+      assert.equal((await call('GET', `/api/runs/${run}`)).body.waiting.occurrenceId, waiting.waiting.occurrenceId);
+      assert.equal((await call('POST', `/api/runs/${run}/decision`, { approved: 'yes', occurrenceId: waiting.waiting.occurrenceId })).status, 400);
+      const answers = await Promise.all([call('POST', `/api/runs/${run}/decision`, { approved: true, note: 'go', occurrenceId: waiting.waiting.occurrenceId }), call('POST', `/api/runs/${run}/decision`, { approved: true, occurrenceId: waiting.waiting.occurrenceId })]);
       assert.deepEqual(answers.map(answer => answer.status).sort(), [202, 409]);
       const done = await finished(run, 'Completed');
       assert.equal(done.output, 'Shipped: built');
@@ -198,12 +200,13 @@ test('a decided run no longer exposes a waiting prompt while queued', async () =
       const steps = [step('trigger', 'Start', 'x'), step('action', 'Call', '', { kind: 'http', url: `http://127.0.0.1:${port}/` }), step('approval', 'Review', 'Approve?')];
       await call('PUT', '/api/workflows/w', file('W', steps));
       const first = (await call('POST', '/api/workflows/w/run', {})).body.run;
-      assert.equal((await finished(first)).status, 'Waiting');
+      const firstWaiting = await finished(first);
+      assert.equal(firstWaiting.status, 'Waiting');
       const second = (await call('POST', '/api/workflows/w/run', {})).body.run;
       await finished(second, 'Running');
       await secondRequest;
       try {
-        assert.equal((await call('POST', `/api/runs/${first}/decision`, { approved: true })).status, 202);
+        assert.equal((await call('POST', `/api/runs/${first}/decision`, { approved: true, occurrenceId: firstWaiting.waiting.occurrenceId })).status, 202);
         const queued = (await call('GET', `/api/runs/${first}`)).body;
         assert.equal(queued.status, 'Queued');
         assert.equal(queued.waiting, null);
@@ -211,6 +214,74 @@ test('a decided run no longer exposes a waiting prompt while queued', async () =
       } finally { release(); }
     });
   } finally { release?.(); api.close(); }
+});
+
+test('decisions identify the displayed occurrence, including after legacy restart', () => withAutomation(async ({ call, finished, restart, dataDir }) => {
+  const steps = [step('trigger', 'Start', 'x'), step('approval', 'First', 'Same?'), step('approval', 'Second', 'Same?'), step('action', 'Done', 'done')];
+  await call('PUT', '/api/workflows/reviews', file('Reviews', steps));
+  const id = (await call('POST', '/api/workflows/reviews/run', {})).body.run;
+  const first = await finished(id, 'Waiting');
+  const runFile = path.join(dataDir, 'runs', `${id}.json`);
+  const legacy = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+  delete legacy.waiting.occurrenceId;
+  fs.writeFileSync(runFile, JSON.stringify(legacy));
+  await restart();
+  const migrated = (await call('GET', `/api/runs/${id}`)).body.waiting;
+  assert.equal(migrated.occurrenceId, first.waiting.occurrenceId);
+  assert.equal(JSON.parse(fs.readFileSync(runFile, 'utf8')).waiting.occurrenceId, migrated.occurrenceId);
+  assert.equal((await call('GET', '/api/runs')).body.find(run => run.id === id).waiting.occurrenceId, migrated.occurrenceId);
+  for (const occurrenceId of [undefined, '', 0, null]) {
+    assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId })).status, 400);
+  }
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId: 'wrong' })).status, 409);
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId: migrated.occurrenceId })).status, 202);
+  const second = await finished(id, 'Waiting');
+  assert.equal(second.waiting.message, first.waiting.message);
+  assert.notEqual(second.waiting.occurrenceId, migrated.occurrenceId);
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: false, occurrenceId: migrated.occurrenceId })).status, 409);
+  assert.equal((await call('GET', `/api/runs/${id}`)).body.waiting.occurrenceId, second.waiting.occurrenceId);
+  await restart();
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: false, note: 'stop', occurrenceId: second.waiting.occurrenceId })).status, 202);
+  assert.equal((await finished(id, 'Rejected')).status, 'Rejected');
+}));
+
+test('a repeated approval step has a different occurrence on each loop round', () => withAutomation(async ({ call, finished }) => {
+  const steps = [step('trigger', 'Start', 'a\nb'), step('loop', 'Each'), step('approval', 'Review', 'Same?'), step('merge', 'Merge')];
+  assert.equal((await call('PUT', '/api/workflows/loop', file('Loop', steps))).status, 200);
+  const id = (await call('POST', '/api/workflows/loop/run', {})).body.run;
+  const first = await finished(id, 'Waiting');
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId: first.waiting.occurrenceId })).status, 202);
+  const second = await finished(id, 'Waiting');
+  assert.notEqual(second.waiting.occurrenceId, first.waiting.occurrenceId);
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId: first.waiting.occurrenceId })).status, 409);
+  assert.equal((await call('POST', `/api/runs/${id}/decision`, { approved: true, occurrenceId: second.waiting.occurrenceId })).status, 202);
+  assert.equal((await finished(id, 'Completed')).status, 'Completed');
+}));
+
+test('server decisions use the occurrence displayed in the row, not refreshed run data', async () => {
+  const source = fs.readFileSync(require.resolve('../panels'), 'utf8');
+  const start = source.indexOf('const runRow =');
+  const end = source.indexOf('\nfunction openReplay', start);
+  const activity = {};
+  const calls = [];
+  const first = { id: 'run', name: 'Test', status: 'Waiting', waiting: { message: 'First?', occurrenceId: 'first"<id>' } };
+  const second = { ...first, waiting: { message: 'Second?', occurrenceId: 'second' } };
+  const context = {
+    server: { runs: [second] }, state: { runs: [] }, shownRuns: null, MAX_DETAILS: 10,
+    $: () => activity, refreshServerRuns() {}, date: () => '', badge: () => '',
+    escapeHTML: value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]),
+    api: async (...args) => { calls.push(args); return {}; }, act: async request => request(),
+  };
+  const { runRow, renderActivity } = vm.runInNewContext(`${source.slice(start, end)}\n({ runRow, renderActivity })`, context);
+  assert.match(runRow(first, 'server'), /data-occurrence-id="first&quot;&lt;id&gt;"/);
+  assert.match(runRow({ ...first, waiting: { message: 'Old server' } }, 'server'), /server must be updated/);
+  const row = { dataset: { run: 'run', source: 'server', occurrenceId: first.waiting.occurrenceId }, querySelector: () => ({ value: ' note ' }) };
+  renderActivity();
+  activity.onclick({ target: { closest: selector => selector === '[data-run]' ? row : selector === '[data-decide]' ? { dataset: { decide: 'yes' } } : null } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2].occurrenceId, first.waiting.occurrenceId);
+  assert.equal(calls[0][2].note, 'note');
 });
 
 test('unfinished runs stay visible beyond the finished-run history limit', () => withAutomation(async ({ call, finished, restart, dataDir }) => {

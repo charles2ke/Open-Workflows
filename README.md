@@ -184,11 +184,15 @@ Then open the **Automation** tab, enter the automation token, and select
 - **Actions.** An Action step can send an HTTP request, post to Slack (incoming
   webhook) or send an email (SMTP). Previews in the browser never send anything.
 - **Runs** appear in **Run history** with the input, output, tries and errors of
-  every step. Approvals are answered there too. The latest 200 finished runs are
-  kept, and long step texts are shortened. A run retains up to 256,000 serialized
-  characters of action responses while waiting for approval, plus bounded space
-  for decisions and replay bookkeeping. A response over that limit is reported
-  as an action failure, although the action may already have been performed.
+  every step. Approvals are answered there too. A server decision is rejected
+  if another operator has already advanced the run; refresh the run history
+  before deciding on the next approval. API clients must send the displayed
+  run's `waiting.occurrenceId` as `occurrenceId` with each decision. The latest
+  200 finished runs are kept, and long step texts are shortened. A run retains up
+  to 256,000 serialized characters of action responses for replay, even when it
+  has no Approval step, plus bounded space for decisions and replay bookkeeping.
+  A response over that limit is reported as an action failure, although the
+  action may already have been performed.
   Runs of one workflow happen one at a time.
 - **Restarts.** Runs waiting for approval continue after a restart. A run that
   was interrupted is marked **Failed** and is not repeated, so an action never
@@ -199,7 +203,8 @@ Then open the **Automation** tab, enter the automation token, and select
   with the address of an OpenAI-compatible chat completions API, a model and
   your key. A checkbox under the assistant box then sends your instruction and
   the open workflow to that model. It suggests changes, or asks a question if the
-  instruction is unclear; nothing changes until you select **Apply**.
+  instruction is unclear; nothing changes until you select **Apply**. If the
+  workflow changes before you apply the suggestion, ask the assistant again.
 
 With Docker, mount a volume at `/data`:
 

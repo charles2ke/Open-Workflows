@@ -375,7 +375,7 @@ const childTrace = item => (item.children?.length ? `<details class="child-trace
 const attemptsOf = item => (item.attempts > 1 ? `<p>${item.attempts} tries${item.errors?.length ? ` · ${escapeHTML([...new Set(item.errors)].join(' · '))}` : ''}</p>` : '');
 const traceList = trace => `<ol class="run-trace">${trace.map(item => `<li class="test-step ${traceClass(item.status)}"><div><strong>${escapeHTML(item.name)}</strong> <small class="${TRACE_OK.includes(item.status) ? '' : 'attention'}">${escapeHTML(item.status)}${item.round ? ` · ${escapeHTML(item.round)}` : ''}</small>${['Skipped', 'Pending'].includes(item.status) ? '' : `<p class="debug-input"><span>Input</span> ${escapeHTML(item.input || '—')}</p><p class="debug-input"><span>Output</span> ${escapeHTML(item.output || '—')}</p>${attemptsOf(item)}${childTrace(item)}`}</div></li>`).join('')}</ol>`;
 // A run of this browser (`source` is "local") or of the automation server.
-const runRow = (run, source) => `<div class="list-row run-row" data-run="${escapeHTML(run.id)}" data-source="${source}"><div class="run-main"><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at || run.startedAt))} · ${source === 'server' ? `Started by ${escapeHTML({ webhook: 'webhook', schedule: 'schedule' }[run.trigger] || 'a person')}` : `${run.steps} steps processed`}</p>${run.status === 'Waiting' ? `<p class="run-question">${escapeHTML((typeof run.waiting === 'string' ? run.waiting : run.waiting?.message) || 'This run is waiting for your decision.')}</p><div class="run-decision"><input class="text-input" aria-label="Note for the decision" placeholder="Note (optional)" maxlength="500"><button class="button primary" data-decide="yes">Approve</button><button class="button secondary" data-decide="no">Reject</button></div>` : `<p>${escapeHTML(run.output)}</p>`}${run.failure ? `<p class="run-failure">${escapeHTML(typeof run.failure === 'string' ? run.failure : [run.failure.step, run.failure.message].filter(Boolean).join(': '))}</p>` : ''}<div class="run-details" hidden></div></div><div class="run-side">${badge(run.status)}<button class="button secondary" data-run-details aria-expanded="false">Details</button>${source === 'local' ? '<button class="button secondary" data-replay>Replay</button>' : ''}</div></div>`;
+const runRow = (run, source) => `<div class="list-row run-row" data-run="${escapeHTML(run.id)}" data-source="${source}"${source === 'server' ? ` data-occurrence-id="${escapeHTML(run.waiting?.occurrenceId ?? '')}"` : ''}><div class="run-main"><strong>${escapeHTML(run.name)}</strong><p>${escapeHTML(date(run.at || run.startedAt))} · ${source === 'server' ? `Started by ${escapeHTML({ webhook: 'webhook', schedule: 'schedule' }[run.trigger] || 'a person')}` : `${run.steps} steps processed`}</p>${run.status === 'Waiting' ? `<p class="run-question">${escapeHTML((typeof run.waiting === 'string' ? run.waiting : run.waiting?.message) || 'This run is waiting for your decision.')}</p>${source === 'server' && !run.waiting?.occurrenceId ? '<p class="run-failure">This server must be updated before a decision can be sent.</p>' : `<div class="run-decision"><input class="text-input" aria-label="Note for the decision" placeholder="Note (optional)" maxlength="500"><button class="button primary" data-decide="yes">Approve</button><button class="button secondary" data-decide="no">Reject</button></div>`}` : `<p>${escapeHTML(run.output)}</p>`}${run.failure ? `<p class="run-failure">${escapeHTML(typeof run.failure === 'string' ? run.failure : [run.failure.step, run.failure.message].filter(Boolean).join(': '))}</p>` : ''}<div class="run-details" hidden></div></div><div class="run-side">${badge(run.status)}<button class="button secondary" data-run-details aria-expanded="false">Details</button>${source === 'local' ? '<button class="button secondary" data-replay>Replay</button>' : ''}</div></div>`;
 function renderActivity() {
   $('#activity-view').innerHTML = `<div class="panel"><h2>Run history</h2><p>Review local workflow previews and their output. Step details are kept for the latest ${MAX_DETAILS} runs.</p><div class="list">${state.runs.length ? state.runs.map(run => runRow(run, 'local')).join('') : '<div class="empty">No runs yet. Run your workflow to see its history here.</div>'}</div></div>${server ? '<div class="panel"><h2>Automation server runs</h2><p>Runs started by webhooks, schedules or a person on the connected server.</p><div class="list" id="server-runs"></div></div>' : ''}`;
   if (server) { shownRuns = null; refreshServerRuns(); }
@@ -388,7 +388,7 @@ function renderActivity() {
     const decision = event.target.closest('[data-decide]');
     if (decision) {
       const note = row.querySelector('.run-decision input').value.trim();
-      if (isServer) act(() => api('POST', `runs/${run.id}/decision`, { approved: decision.dataset.decide === 'yes', note }), 'Decision sent').then(() => { shownRuns = null; refreshServerRuns(); });
+      if (isServer) act(() => api('POST', `runs/${run.id}/decision`, { approved: decision.dataset.decide === 'yes', note, occurrenceId: row.dataset.occurrenceId }), 'Decision sent').then(() => { shownRuns = null; refreshServerRuns(); });
       else decideRun(run, decision.dataset.decide === 'yes', note);
     }
     if (event.target.closest('[data-replay]')) openReplay(run);
@@ -559,6 +559,16 @@ function aiChangeDetails(before, after) {
   if (Versions.diffWorkflows(before, after).reordered) rows.push('<p>Step order changed.</p>');
   return `<div class="ai-change-details"><p>Review every changed setting before applying:</p>${rows.join('')}</div>`;
 }
+function aiStoredWorkflow(workflowId) {
+  const [main, versions, entries] = readStorage();
+  const parse = value => { try { return JSON.parse(value); } catch { return null; } };
+  const saved = parse(main);
+  const library = parse(entries);
+  const workflow = saved?.id === workflowId ? saved : (Array.isArray(library) ? library : []).find(item => item?.id === workflowId);
+  if (!workflow) return null;
+  const { versions: embeddedVersions, ...other } = workflow;
+  return JSON.stringify([other, embeddedVersions ?? (workflow === saved ? parse(versions) : null)]);
+}
 // Asks the server's model for a changed workflow and shows the difference.
 // Nothing changes until Apply is clicked.
 async function askModel(prompt) {
@@ -566,6 +576,7 @@ async function askModel(prompt) {
   const button = $('#prompt-form button');
   const target = state;
   const before = JSON.stringify([state.name, state.steps]);
+  const storedBefore = aiStoredWorkflow(state.id);
   reply.classList.remove('error');
   reply.textContent = 'Asking the AI model…';
   button.disabled = true;
@@ -588,6 +599,14 @@ async function askModel(prompt) {
     openModal('Apply these changes?', `<p>Suggested by the AI model. Review the current and proposed settings before applying them. You can undo them afterwards.</p>${aiChangeDetails(state, proposal)}<div class="embed-actions"><button class="button secondary" id="ai-cancel">Cancel</button><button class="button primary" id="ai-apply">Apply</button></div>`);
     $('#ai-cancel').onclick = () => $('#modal').close();
     $('#ai-apply').onclick = () => {
+      syncStorage({ adopt: true });
+      if (state !== target || JSON.stringify([state.name, state.steps]) !== before || aiStoredWorkflow(target.id) !== storedBefore) {
+        $('#modal').close();
+        reply.classList.add('error');
+        reply.textContent = 'The workflow changed while waiting. Try again';
+        render();
+        return;
+      }
       const nameError = workflowNameError(proposal.name, state, allWorkflows());
       if (nameError) { reply.classList.add('error'); reply.textContent = nameError; return; }
       $('#modal').close();

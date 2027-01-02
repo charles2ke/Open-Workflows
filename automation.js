@@ -121,6 +121,10 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     if (!/^[\w-]+\.json$/.test(file)) continue;
     let run;
     try { run = readJson(path.join(runsDir, file)); } catch (error) { log.error(`Skipping a run that cannot be read: ${error.message}`); continue; }
+    if (run.status === 'Waiting' && run.waiting && run.waiting.occurrenceId === undefined) {
+      run.waiting.occurrenceId = String(run.journal.length);
+      saveRun(run);
+    }
     if (Number.isSafeInteger(run.queueOrder) && run.queueOrder > 0 && run.queueOrder > nextQueueOrder) nextQueueOrder = run.queueOrder;
     if (run.status === 'Queued') queued.push(run);
     else if (ACTIVE.includes(run.status)) {
@@ -158,7 +162,11 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
       result = { status: 'Failed', output: '', trace: [], failure: { step: '', message: 'The server had a problem during this run' }, remembered: [] };
     }
     Object.assign(run, { status: result.error ? 'Failed' : result.status, output: shorten(result.output), trace: compactTrace(result.trace), waiting: result.waiting ?? null, failure: result.error ? { step: '', message: result.error } : result.failure ?? null });
-    if (run.status === 'Waiting') run.journal = result.journal;
+    if (run.status === 'Waiting') {
+      run.journal = result.journal;
+      // Each accepted decision advances the journal, including in loops and sub-workflows.
+      run.waiting.occurrenceId = String(run.journal.length);
+    }
     else {
       Object.assign(run, { finishedAt: now().toISOString(), snapshot: undefined, journal: undefined });
       waitingReservations.delete(run.id);
@@ -256,12 +264,13 @@ function createAutomation({ dataDir, token, credentialsKey = '', allowPrivate = 
     return { ...describe(item), missingCredentials: [...new Set(names)].filter(name => name && !vault.has(name)) };
   }
 
-  function decide(id, { approved, note = '' }) {
-    if (typeof approved !== 'boolean' || typeof note !== 'string') throw new HttpError(400, 'Send approved (true or false) and an optional note');
+  function decide(id, { approved, note = '', occurrenceId }) {
+    if (typeof approved !== 'boolean' || typeof note !== 'string' || typeof occurrenceId !== 'string' || !occurrenceId) throw new HttpError(400, 'Send approved (true or false), occurrenceId, and an optional note');
     if (stopping) throw new HttpError(503, 'The server is shutting down');
     if (runs.get(id)?.status !== 'Waiting') throw new HttpError(409, 'This run is not waiting for a decision');
     if (queues.get(runs.get(id).workflowId)?.blocked) throw new HttpError(503, 'Runs of this workflow are paused because a run could not be saved; restart the server to recover');
     const run = readJson(runFile(id));
+    if (run.waiting?.occurrenceId !== occurrenceId) throw new HttpError(409, 'This approval is no longer waiting for a decision');
     run.journal.push({ ok: true, approved, note: note.slice(0, 500) });
     // Saved as queued first, so the decision cannot be given twice.
     run.status = 'Queued';
