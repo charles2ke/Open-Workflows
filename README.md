@@ -2,7 +2,9 @@
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-charles2ke-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/charles2ke)
 
-A browser-based workflow studio for exploring how to automate repetitive tasks.
+A browser-based workflow studio for automating repetitive tasks. Design and test
+workflows in the browser; run them for real, on webhooks and schedules, by
+turning on [automation](#automation) on your own server.
 
 ![Workflow editor with the canvas and step details panel](docs/screenshots/editor.png)
 
@@ -14,17 +16,13 @@ flowchart TB
     direction LR
     page["index.html + styles.css"]
     app["app.js<br/>UI, canvas, assistant"]
-    versions["versions.js<br/>WorkflowVersions"]
-    memory["memory.js<br/>WorkflowMemory"]
-    runner["runner.js<br/>WorkflowRunner"]
-    nl2flow["nl2flow.js<br/>WorkflowNL2Flow"]
+    panels["panels.js<br/>library, sharing, runs, automation"]
+    modules["Plain modules, no UI<br/>schema, runner, sandbox, cron, history,<br/>templates, versions, memory, nl2flow"]
     storage[("localStorage<br/>workflows, versions,<br/>runs, memory, theme")]
     page --> app
-    app --> versions
-    app --> memory
-    runner --> memory
-    app --> runner
-    app --> nl2flow
+    app <--> panels
+    app --> modules
+    panels --> modules
     app <--> storage
   end
 
@@ -33,6 +31,9 @@ flowchart TB
   subgraph Node["server.js (Node.js, no dependencies)"]
     assets["Page files in memory<br/>identity, gzip, Brotli"]
     ops["/healthz, /readyz, /metrics"]
+    automation["automation.js + integrations.js<br/>optional: /api, /hooks, schedules"]
+    data[("DATA_DIR<br/>published workflows, runs,<br/>encrypted credentials")]
+    automation <--> data
   end
   lb["Load balancer or<br/>Kubernetes Service"]
 
@@ -41,17 +42,32 @@ flowchart TB
   Browser -- "web fonts" --> fonts
   lb --> assets
   lb -. "probes, scrapes" .-> ops
+  Browser -- "publish, runs (with token)" --> automation
+  services["HTTP APIs, Slack,<br/>SMTP, AI model"]
+  automation --> services
 ```
 
-Open Workflows is a static web app. The browser loads `index.html`,
-`styles.css` and five scripts: `versions.js` (version management),
-`memory.js` (workflow memory), `runner.js` (run and debug logic) and
-`nl2flow.js` (natural-language instructions) are plain modules with no UI, and `app.js` uses them to draw the studio. Everything a visitor creates is kept in their
-browser's local storage; no workflow data is sent to a server. The page files
-are served either by GitHub Pages or by `server.js`, which keeps them in memory
-and adds health, readiness and metrics endpoints. Locally you open
-`server.js` directly; in production any number of stateless copies can run in
-containers or on Kubernetes behind a load balancer (see
+Open Workflows is a static web app with an optional automation server. The
+browser loads `index.html`, `styles.css` and classic scripts. `app.js` and
+`panels.js` draw the studio; the other scripts are plain modules with no UI:
+
+| File | Purpose |
+| --- | --- |
+| `schema.js` | Step types and settings, structure checks, export, import and share links |
+| `runner.js` | Runs and debugs workflows; used by the page and the automation server |
+| `sandbox.js` | Interpreter for the JavaScript of Code steps |
+| `cron.js` | Schedules |
+| `history.js` | Undo and redo |
+| `templates.js` | Template gallery |
+| `versions.js`, `memory.js`, `nl2flow.js` | Version history, workflow memory, the assistant |
+| `automation.js`, `integrations.js` | Server only: published workflows, runs, credentials and outgoing requests |
+
+Everything a visitor creates is kept in their browser's local storage. Nothing
+is sent to a server unless the visitor connects to an automation server and
+publishes a workflow or uses its AI model. The page files are served either by
+GitHub Pages or by `server.js`, which keeps them in memory and adds health,
+readiness and metrics endpoints. Without automation, any number of stateless
+copies can run in containers or on Kubernetes behind a load balancer (see
 [Production deployment](#production-deployment)).
 
 ## Run locally
@@ -66,15 +82,16 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
 
 ## Server
 
-`server.js` has no dependencies. It serves only `index.html`, `styles.css`,
-`app.js`, `versions.js`, `memory.js`, `runner.js` and `nl2flow.js`; every other path returns 404.
+`server.js` has no dependencies. It serves only the page files listed at the top
+of `server.js`; every other path returns 404, including `/api` and `/hooks`
+unless [automation](#automation) is on.
 
 - **From memory:** it reads the files once at startup and keeps identity, gzip
   and Brotli versions in memory. Clients that send `Accept-Encoding` get the
   smallest version they accept. Restart the server after you change a file.
 - **Caching:** responses include an `ETag` and `Cache-Control: no-cache`, so
   browsers revalidate and get `304 Not Modified` when nothing has changed.
-- **Methods:** only `GET` and `HEAD` are allowed; other methods return `405`.
+- **Methods:** only `GET` and `HEAD` are allowed for pages; other methods return `405`.
 - **Security headers:** a Content Security Policy that allows only the page's
   own files, its inline theme script (by hash) and Google Fonts. Responses also
   include `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
@@ -107,9 +124,127 @@ Open <http://localhost:3000>. Set `PORT` to use a different port.
   one process is CPU-bound; for a few small static files, a CDN or GitHub Pages
   usually scales better than adding workers.
 
+## Automation
+
+Automation runs published workflows on your server, even when no browser is
+open. It is off by default and is not available on GitHub Pages. To turn it on:
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/open-workflows"
+chmod 700 "$HOME/.config/open-workflows"
+test -e "$HOME/.config/open-workflows/automation-token" ||
+  openssl rand -hex 24 >"$HOME/.config/open-workflows/automation-token"
+test -e "$HOME/.config/open-workflows/credentials-key" ||
+  openssl rand -hex 24 >"$HOME/.config/open-workflows/credentials-key"
+chmod 600 "$HOME/.config/open-workflows/automation-token" \
+  "$HOME/.config/open-workflows/credentials-key"
+```
+
+The setup above generates each value separately and saves it outside the
+repository, with private permissions, only if that value does not already exist.
+Do not commit either file. Use the automation token to connect from the
+**Automation** tab; keep the credentials key somewhere private as well, because
+credentials cannot be decrypted without it.
+
+Reuse the saved values whenever you start the server:
+
+```sh
+export AUTOMATION_TOKEN="$(cat "$HOME/.config/open-workflows/automation-token")"
+export CREDENTIALS_KEY="$(cat "$HOME/.config/open-workflows/credentials-key")"
+DATA_DIR=./data npm start
+```
+
+To connect in the browser, print and copy the automation token:
+
+```sh
+cat "$HOME/.config/open-workflows/automation-token"
+```
+
+Do not paste or share the displayed token in chat, screenshots, issue reports or
+other public places. Enter it only in the **Automation** tab.
+
+Then open the **Automation** tab, enter the automation token, and select
+**Publish this workflow**.
+
+| Setting | Meaning |
+| --- | --- |
+| `AUTOMATION_TOKEN` | Turns automation on. At least 16 characters. Anyone with it can publish and run workflows and use the stored credentials. |
+| `DATA_DIR` | Required. Folder for published workflows, runs and credentials. Only one server process may use it. |
+| `CREDENTIALS_KEY` | At least 16 characters. Needed to store credentials. |
+| `ALLOW_PRIVATE_NETWORK` | Set to `true` to let workflows reach private and local addresses. |
+
+![Automation tab with a published webhook workflow and stored credentials](docs/screenshots/automation.png)
+
+- **Triggers.** In the trigger's step details choose **When a webhook is
+  called** or **On a schedule**. A webhook gets a secret address when it is
+  published; send it a `POST` request and the request body becomes the input.
+  It answers `202` with the run's ID. Schedules use five-field cron expressions
+  in **UTC**. Times that pass while the server is stopped are skipped.
+- **Actions.** An Action step can send an HTTP request, post to Slack (incoming
+  webhook) or send an email (SMTP). Previews in the browser never send anything.
+- **Runs** appear in **Run history** with the input, output, tries and errors of
+  every step. Approvals are answered there too. A server decision is rejected
+  if another operator has already advanced the run; refresh the run history
+  before deciding on the next approval. API clients must send the displayed
+  run's `waiting.occurrenceId` as `occurrenceId` with each decision. The latest
+  200 finished runs are kept, and long step texts are shortened. A run retains up
+  to 256,000 serialized characters of action responses for replay, even when it
+  has no Approval step, plus bounded space for decisions and replay bookkeeping.
+  A response over that limit is reported as an action failure, although the
+  action may already have been performed.
+  Runs of one workflow happen one at a time.
+- **Restarts.** Runs waiting for approval continue after a restart. A run that
+  was interrupted is marked **Failed** and is not repeated, so an action never
+  happens twice by surprise. Runs that had not started yet start after the restart.
+- **Agent steps** use the same simple text summary as in the browser. They do
+  not call an AI model.
+- **AI assistant (optional).** Save a credential of the type **AI assistant**
+  with the address of an OpenAI-compatible chat completions API, a model and
+  your key. A checkbox under the assistant box then sends your instruction and
+  the open workflow to that model. It suggests changes, or asks a question if the
+  instruction is unclear; nothing changes until you select **Apply**. If the
+  workflow changes before you apply the suggestion, ask the assistant again.
+
+With Docker, mount a volume at `/data`:
+
+```sh
+docker run --rm -p 3000:3000 --read-only --cap-drop ALL -v open-workflows:/data \
+  -e DATA_DIR=/data -e AUTOMATION_TOKEN -e CREDENTIALS_KEY open-workflows
+```
+
+Run exactly one copy with one process: the server refuses to start automation
+with `WEB_CONCURRENCY` above 1. The Kubernetes base in this repository runs
+several replicas and leaves automation off.
+
+### Security
+
+- **Where credentials live.** Only on the automation server, in `DATA_DIR`,
+  encrypted with AES-256-GCM using a key derived from `CREDENTIALS_KEY`. Keep
+  that key apart from backups of the folder. The API lists names and types but
+  never returns values. Workflows refer to credentials by name, so exported
+  files, share links and local storage do not contain them. Text you type
+  directly into a step, such as a key in a request body, *is* part of the
+  workflow: use a credential instead.
+- **The automation token** is kept in the page's memory only and is forgotten
+  when the page is reloaded.
+- **Use HTTPS** in front of the server when it is reachable from other machines.
+  The token, credentials and webhook addresses are sent to it.
+- **Webhook addresses are secrets.** Anyone who has one can start the workflow.
+- **Outgoing requests.** Private and local addresses are blocked unless
+  `ALLOW_PRIVATE_NETWORK` is on, redirects are not followed, and an HTTP
+  credential is only sent to the server address saved with it. Credentials,
+  Slack webhooks and AI keys require HTTPS, except when private networking is
+  enabled and the destination resolves to a private or local address. Referenced URL
+  path segments must not resolve to an empty value, `.` or `..`.
+- **Run data is not encrypted.** Inputs and outputs are stored as plain JSON in
+  `DATA_DIR`; protect the folder.
+- **Code steps** run in an interpreter that can reach only the workflow's
+  values, with limits on work and size.
+
 ## Production deployment
 
-The server keeps no state between requests: workflows, versions and runs are
+Without automation, the server keeps no state between requests: workflows, versions and runs are
 saved in each visitor's browser, not on the server. Any number of copies can
 run behind a load balancer without shared storage or sticky sessions, so you
 scale it by adding instances.
@@ -121,10 +256,10 @@ docker build -t open-workflows .
 docker run --rm -p 3000:3000 --read-only --cap-drop ALL open-workflows
 ```
 
-The [`Dockerfile`](Dockerfile) copies only the page files, `server.js` and
+The [`Dockerfile`](Dockerfile) copies only the page files, the server files and
 `package.json` into the official `node:26-alpine` image, runs as the
 unprivileged `node` user and checks `/readyz` with a Docker `HEALTHCHECK`. The
-server writes nothing to disk, so the container works with a read-only file
+server writes nothing to disk unless automation is on, so the container works with a read-only file
 system. The [Container](.github/workflows/container.yml) workflow builds the
 image and smoke-tests it (health check, page, metrics and a clean stop) for
 every pull request. Docker Hub often rate-limits shared CI runners, so the
@@ -199,16 +334,16 @@ push to `main`.
 | Dependency versions pinned/locked | CI actions are pinned to commit SHAs and Playwright is locked in the npm lockfile; Dependabot checks both for updates. Node versions and image tags are maintained manually. |
 | CI build, lint and tests on pull requests | Partial: CI runs unit tests and server benchmarks on Node.js 22, 24 and 26; the container workflow builds and smoke-tests the image and validates Kubernetes manifests. No linter is configured. |
 | Core-path coverage; no failing or skipped tests | Done: built-in Node tests cover the workflow logic, persistence/version helpers, HTTP behavior and shutdown. CI fails on test failures; no tests are intentionally skipped. |
-| Secrets management | N/A for application secrets: the app has no credentials. The browser loads Google Fonts without credentials; publishing uses GitHub's `GITHUB_TOKEN` secret. |
-| Authentication, authorization and input validation | N/A for user auth: this static prototype has no accounts, server-side user data or workflow execution endpoint. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
+| Secrets management | Optional automation uses a token and can store encrypted credentials; see [Automation](#automation). The browser loads Google Fonts without credentials; publishing uses GitHub's `GITHUB_TOKEN` secret. |
+| Authentication, authorization and input validation | The app has no user accounts. Optional automation uses a shared token for its API; see [Automation](#automation) for its security limitations. The server allowlists assets and methods and applies security headers; restrict `/metrics` at the ingress if needed. |
 | Dependency and code scanning | Done: Dependabot checks GitHub Actions and npm manifests; CodeQL scanning is enabled for pull requests. |
 | Observability | Partial: `/healthz`, `/readyz`, and `/metrics` provide health, readiness and Prometheus metrics; the server logs request and worker errors to standard error, but does not use structured logging. |
-| Configuration and environments | Done: supported server environment variables and deployment settings are documented above. The stateless app has no separate environment-specific data or configuration. |
+| Configuration and environments | Supported server environment variables and deployment settings are documented above. Optional automation stores data in `DATA_DIR`. |
 | Setup, architecture, deployment, contribution, license and security docs | Done: see this README, [CONTRIBUTING.md](CONTRIBUTING.md), [LICENSE](LICENSE), and [SECURITY.md](SECURITY.md). |
 | Release process | Done: [CONTRIBUTING.md](CONTRIBUTING.md) documents semantic versioning, changelog updates and Git tags; deploy by published image digest instead of mutable tags. |
 | Bit-for-bit reproducible builds | N/A: the app has no compiled artifacts; container builds intentionally track patched upstream Node images and GitHub-hosted runners, so rebuilding a commit is not guaranteed to produce identical bytes. |
 | Timeouts, retries, graceful shutdown and load sanity | Done: the server has request/connection timeouts and graceful shutdown; GitHub Pages retries deployment once; CI runs server and UI benchmarks. |
-| Separate dev/stage/prod environments, error tracking | N/A: the app has no server-side user data; environments are deployment concerns, and external error tracking could expose browser-local workflow data. The browser does load fonts from Google Fonts. |
+| Separate dev/stage/prod environments, error tracking | Environments are deployment concerns; external error tracking could expose workflow data. The browser loads fonts from Google Fonts. |
 
 ## Benchmark
 
@@ -218,8 +353,8 @@ To measure how quickly and reliably the local server returns the page files, run
 npm run bench
 ```
 
-The script starts `server.js` on a free port and requests `/`, `/styles.css`,
-`/app.js`, `/versions.js`, `/memory.js`, `/runner.js` and `/nl2flow.js` 500 times each, with 10 requests in flight at a time. For each
+The script starts `server.js` on a free port and requests every page file 500
+times each, with 10 requests in flight at a time. For each
 path it prints the number of successful responses, latency percentiles
 (p50/p95/p99/max) and requests per second. A request succeeds only if it returns
 status 200 with a non-empty body. If any request fails, the script exits with a
@@ -297,14 +432,15 @@ changed: their time still grows with the number of steps.
 ## Publish to GitHub Pages
 
 The [Deploy to GitHub Pages](.github/workflows/pages.yml) workflow publishes
-`index.html`, `styles.css`, `app.js`, `versions.js`, `memory.js`, `runner.js` and `nl2flow.js` to
+the page files to
 <https://charles2ke.github.io/Open-Workflows/> whenever `main` is updated. You
 can also run it manually from the Actions tab. Before the first deployment, open
 the repository's **Settings → Pages** and set **Build and deployment → Source**
 to **GitHub Actions**. GitHub Pages sometimes reports “Deployment failed, try
 again later”, so the workflow retries the deployment once. If it still fails,
 open the failed run in the Actions tab and choose **Re-run jobs**. If you add
-another file that the page loads, add it to both the workflow and `server.js`.
+another file that the page loads, add it to the workflow, `server.js`, `Dockerfile`, `.dockerignore`,
+`bench.js` and `test/server.test.js`.
 
 ## Using the studio
 
@@ -321,7 +457,58 @@ and monitoring metrics, or use Evaluations to check its basic structure.
 
 | Add a step | NL2Flow assistant |
 | --- | --- |
-| ![Add a step dialog with trigger, agent, condition, action and memory choices](docs/screenshots/add-step.png) | ![NL2Flow assistant after adding a notification step from an instruction](docs/screenshots/assistant.png) |
+| ![Add a step dialog with step and flow choices](docs/screenshots/add-step.png) | ![NL2Flow assistant after adding a notification step from an instruction](docs/screenshots/assistant.png) |
+
+Undo and redo with the buttons above the canvas or Ctrl+Z and Ctrl+Shift+Z.
+Inside a text field, Ctrl+Z undoes typing in that field. Undo covers the
+workflow's name and steps until the page is reloaded or another workflow is opened.
+
+### Library, templates and sharing
+
+- **Library** lists the workflows in this browser. Search by name or tag, and
+  open, tag, duplicate or delete them. Each has its own versions, runs and memory.
+- **Templates** add a working example: a daily digest, feedback triage with a
+  branch, an approval reminder, orders from a webhook with an error path, and a
+  report that uses a sub-workflow.
+- **Share** exports a JSON file or makes a link. Both include the steps and any
+  sub-workflows, but not runs, versions, memory or credentials. The link holds
+  the whole workflow after `#`, so it is not sent to the web server.
+- **Import** checks the whole file first. A damaged or invalid file is rejected
+  and nothing changes. An imported workflow is always added as a new one.
+
+![Workflow library with search, tags and templates](docs/screenshots/library.png)
+
+### Conditions, branches, loops and other steps
+
+| Step | What it does |
+| --- | --- |
+| Condition | Tests a value: is (not) empty, equals, contains, greater or less than, or matches a regular expression. If it does not pass, the workflow stops or takes the **Otherwise** path. |
+| Branch | Adds a condition with **Otherwise** and **Merge**. |
+| Loop | Runs the steps up to its **Merge** once per item of a JSON list or per line (up to 100). Use `{{item}}` and `{{index}}`. |
+| Code | Transforms data with a subset of JavaScript, for example `return input.toUpperCase();`. It can read `input`, `feedback`, `item`, `vars` and `steps`. |
+| Approval | Waits in **Run history** until a person approves or rejects. |
+| Sub-workflow | Runs another workflow from the library by name. |
+| Error path | The steps after it run only when a step above fails. |
+
+**References.** Text settings can use earlier results: `{{feedback}}`,
+`{{output}}` (the previous step), `{{step_name}}`, `{{step_name.field}}` for a
+field of a JSON result, or a name chosen under **Save output as variable**. Open
+**Use results of other steps** in the step details to insert one.
+Step metadata such as `output`, `input`, `status`, `error` and `children` takes
+precedence over a same-named JSON field. To address JSON explicitly, use
+`{{step_name.output.field}}`, for example `{{fetch.output.id}}`.
+
+**Errors.** Outgoing actions can retry (the wait doubles each time), and steps
+that can fail can continue despite an error. Otherwise the error path runs, with
+`{{error.step}}` and `{{error.message}}`. To try this without a server, set
+**In previews** of an action to fail once or always. Retries apply to individual
+outgoing actions, not to an entire sub-workflow, so earlier actions are not repeated.
+Deleting an Error path also deletes its handler steps.
+
+Steps with a problem, such as a missing Merge, are marked on the canvas and
+listed under **Evaluations**.
+
+![Feedback triage workflow with a branch](docs/screenshots/branch.png)
 
 ### Natural language to flows (NL2Flow)
 
@@ -341,12 +528,14 @@ or type (“the condition”, “the notification”); “the second condition�
 second condition step. Put a name in double quotes if it contains words such as
 “to”, “after” or “before”. If an instruction is ambiguous, for example two steps
 match, nothing changes and the assistant asks you to be more specific. Changes
-are saved like any other edit; to undo one, restore a version you saved earlier.
+are saved like any other edit; use **Undo** to go back.
+It can also add branches, loops, approvals, code steps and an error path (“add a branch”, “add a loop”).
 
 ![NL2Flow assistant listing the steps of the workflow](docs/screenshots/nl2flow.png)
 
 The assistant matches keywords and simple phrases in `nl2flow.js` (covered by
-`test/nl2flow.test.js`); it does not call an AI model.
+`test/nl2flow.test.js`); it does not call an AI model unless you connect one (see
+[Automation](#automation)).
 
 ### Phones and tablets
 
@@ -428,7 +617,9 @@ can see where a result comes from:
   debugging** returns to the normal live test.
 - While debugging, each step shows the input it received and the output it
   produced. The step the run is paused at is highlighted, later steps are
-  **Pending**, and **Variables** shows the current `feedback` and `output`.
+  **Pending**, and **Variables** shows `feedback`, `output`, the current
+  loop item, named variables and the result of every finished step. Each round
+  of a loop is listed separately.
 - Debugging is live: if you change the test input while paused, the run is
   repeated up to the same step with the new input.
 
@@ -478,6 +669,9 @@ summary it produced:
   of the step before it under that key, replacing the value saved before, and
   passes the output on unchanged. Its result shows the value that was saved
   before, or `(none)` the first time. Keys are matched without regard to case.
+- **Approvals in the browser.** Values saved before an **Approval** step are
+  stored when the run starts to wait, even if it is later rejected. Answering the
+  approval does not save them again, so newer values are not replaced.
 - **Live test and debugging** show what a Memory step would save and the value
   saved before, but do not change memory, so you can test freely.
 - **Manage memory** in the **Memory** tab: see each key, its value and when it
@@ -486,6 +680,10 @@ summary it produced:
 - **Limits.** Memory keeps up to 50 keys of up to 40 characters, with values of
   up to 1,000 characters; longer values are shortened. When memory is full,
   saving a new key removes the key that was updated longest ago.
+- **On the automation server,** a published workflow has its own memory, separate
+  from the one in the browser. Values written before an Approval step are saved
+  when the run waits. Resuming keeps the run's original memory snapshot for
+  replay but does not save those earlier writes again over newer runs' values.
 
 Memory is saved with the workflow in this browser, is not part of saved
 versions (restoring a version does not change it) and is cleared when you
@@ -493,6 +691,15 @@ reset the demo. The memory logic lives in `memory.js` and is covered by
 `test/memory.test.js`; Memory steps are run by `runner.js`.
 
 ![Memory tab listing remembered values](docs/screenshots/memory.png)
+
+### Run history and replay
+
+**Run workflow** adds a preview to **Run history**. **Details** shows the input
+and output of each step, for the latest 10 runs and those waiting for approval.
+**Replay** runs the current version of the workflow again with the same or
+edited input, or opens that input in **Live test**. Approval decisions are tied
+to the displayed prompt. If another tab advances the run first, refresh run
+history before deciding on its next approval.
 
 ### Version history
 
@@ -527,11 +734,13 @@ one saved version followed by an edit, and the phone screenshots show the demo
 before any run. They were taken with Playwright in Chromium at 1440×900 (phone
 screenshots at 390×844), so the embed code shows a local address.
 
-The studio itself is a local prototype, not a distributed execution service: scaling the server (see [Production deployment](#production-deployment)) serves the page to more visitors but does not share workflows between them. Workflows,
-versions and runs are saved in the current browser's local storage and can be
-lost if browser data is cleared. The NL2Flow assistant recognizes a
-small set of keywords and phrases; it does not call an AI model. Runs use sample feedback
-and a deterministic text summary, conditions check for non-empty text, and
-actions prepare output without sending messages or contacting external services.
-Agent instructions, condition labels and destination labels are descriptive;
-they do not configure external integrations or change the preview logic.
+## Limits
+
+Workflows, versions and runs are saved in the current browser and can be lost if
+its data is cleared: export the ones you want to keep. In the browser, runs are
+previews that contact no external service. Publishing to an automation server
+copies the workflow; later edits take effect there after **Publish changes**.
+Scaling the page server does not share workflows between visitors. Automation
+has one shared token and no user accounts, and runs in a single process.
+Agent instructions and condition notes are descriptive and do not change how a
+step runs.

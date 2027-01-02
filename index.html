@@ -21,6 +21,7 @@
       <div class="nav-label">BUILD</div>
       <nav class="navigation" aria-label="Main navigation">
         <button class="nav-item active" data-view="editor"><span>▧</span> Workflows</button>
+        <button class="nav-item" data-view="library"><span>▤</span> Library</button>
         <button class="nav-item" data-view="activity"><span>◷</span> Run history</button>
         <button class="nav-item" data-view="evaluation"><span>◫</span> Evaluations</button>
         <button class="nav-item" data-view="test"><span>◎</span> Live test</button>
@@ -29,6 +30,7 @@
       <div class="nav-label observe-label">OBSERVE</div>
       <nav class="navigation" aria-label="Observability">
         <button class="nav-item" data-view="monitor"><span>▥</span> Monitoring</button>
+        <button class="nav-item" data-view="automation"><span>↯</span> Automation</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="help-card"><div class="help-icon">✦</div><strong>Build something great</strong><p>Turn your repetitive tasks into workflows that work for you.</p><button id="help-button">Explore the studio <span>↗</span></button></div>
@@ -39,38 +41,48 @@
     <main class="main">
       <header class="topbar"><div class="breadcrumbs"><span>Workspace</span><span class="slash">/</span><span>Workflows</span><span class="slash">/</span><strong id="breadcrumb-name">Customer feedback digest</strong></div><div class="top-actions"><span class="saved" id="save-status" aria-live="polite"><span>✓</span> Saved locally</span><button class="icon-button" id="theme-toggle" aria-label="Switch to light theme" title="Toggle theme"><span class="theme-dark">☀</span><span class="theme-light">☾</span></button><button class="icon-button" id="embed-button" aria-label="Embed the workflow canvas" title="Embed">&lt;/&gt;</button><button class="icon-button" id="header-help" aria-label="Help">?</button><span class="avatar small">JD</span></div></header>
       <div class="page">
-        <div class="page-heading"><div><div class="eyebrow"><span class="back-arrow">←</span> ALL WORKFLOWS <span class="eyebrow-divider">/</span> WORKFLOW EDITOR</div><div class="title-row"><h1 id="workflow-title">Customer feedback digest</h1><span class="status-pill"><span>●</span> Local preview</span></div><p>Turn customer feedback into actionable insights, automatically.</p></div><div class="heading-actions"><button class="button secondary" id="versions-button"><span>◷</span> Version history</button><button class="button primary" id="run-button"><span>▷</span> Run workflow</button></div></div>
+        <div class="page-heading"><div><div class="eyebrow"><span class="back-arrow">←</span> ALL WORKFLOWS <span class="eyebrow-divider">/</span> WORKFLOW EDITOR</div><div class="title-row"><h1 id="workflow-title">Customer feedback digest</h1><span class="status-pill"><span>●</span> Local preview</span></div><p>Design, test and automate repetitive tasks.</p></div><div class="heading-actions"><button class="button secondary" id="share-button"><span>↗</span> Share</button><button class="button secondary" id="versions-button"><span>◷</span> Version history</button><button class="button primary" id="run-button"><span>▷</span> Run workflow</button></div></div>
         <div class="tabs" role="tablist" aria-label="Workflow sections">
           <button class="tab active" data-view="editor" role="tab">Editor</button>
+          <button class="tab" data-view="library" role="tab">Library</button>
           <button class="tab" data-view="activity" role="tab">Run history <span id="run-count">0</span></button>
           <button class="tab" data-view="evaluation" role="tab">Evaluations</button>
           <button class="tab" data-view="test" role="tab">Live test</button>
           <button class="tab" data-view="memory" role="tab">Memory <span id="memory-count">0</span></button>
           <button class="tab" data-view="monitor" role="tab">Monitoring</button>
+          <button class="tab" data-view="automation" role="tab">Automation</button>
         </div>
 
         <section id="editor-view" class="view">
-          <div class="studio-heading"><div><h2>Workflow canvas <span class="info" title="Select a step to edit it">i</span></h2><p>Design your workflow, one step at a time.</p></div><div class="studio-actions"><span class="canvas-hint" id="canvas-save-status" aria-live="polite"><span class="green-dot"></span> All changes saved</span><button class="icon-button" id="reset-button" title="Reset demo" aria-label="Reset demo">↻</button><button class="icon-button" id="fit-button" title="Fit canvas" aria-label="Fit canvas">⌗</button></div></div>
+          <div class="studio-heading"><div><h2>Workflow canvas <span class="info" title="Select a step to edit it">i</span></h2><p>Design your workflow, one step at a time.</p></div><div class="studio-actions"><span class="canvas-hint" id="canvas-save-status" aria-live="polite"><span class="green-dot"></span> All changes saved</span><button class="icon-button" id="undo-button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button><button class="icon-button" id="redo-button" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button><button class="icon-button" id="reset-button" title="Reset demo" aria-label="Reset demo">↻</button><button class="icon-button" id="fit-button" title="Fit canvas" aria-label="Fit canvas">⌗</button></div></div>
           <div class="editor-layout">
             <div class="canvas" id="canvas"><div class="canvas-top"><span><span class="green-dot"></span> WORKFLOW START</span><span>✦ &nbsp; YOUR WORKFLOW</span></div><div class="flow" id="flow"></div><div class="canvas-controls"><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Zoom in">+</button><button id="fit-canvas" aria-label="Reset zoom">⌗</button></div><div class="canvas-caption">YOUR IDEAS, ON AUTOPILOT <span>✳</span></div></div>
             <aside class="inspector"><div class="inspector-heading"><div><h3>Step details</h3><p>Configure your selected step</p></div><span class="inspector-menu">···</span></div><div id="step-details"></div></aside>
           </div>
-          <div class="assistant-box"><div class="assistant-icon">✦</div><div class="assistant-content"><div class="assistant-title">Build with a little help <span>NL2FLOW ASSISTANT</span></div><p>Describe a change to create, show, update or delete steps in your flow.</p><form id="prompt-form"><input id="prompt" aria-label="Describe a workflow change" placeholder="e.g. Add a step to summarize feedback by sentiment..." required><button type="submit" aria-label="Apply workflow instruction">↑</button></form><p class="assistant-reply" id="assistant-reply" role="status" aria-live="polite"></p><div class="assistant-foot">✧ &nbsp; Try “add a notification to Sales after step 2”, “show the steps”, “rename step 2 to Triage” or “delete the last step” <span>Natural language, meet workflow magic.</span></div></div></div>
+          <div class="assistant-box"><div class="assistant-icon">✦</div><div class="assistant-content"><div class="assistant-title">Build with a little help <span>NL2FLOW ASSISTANT</span></div><p>Describe a change to create, show, update or delete steps in your flow.</p><form id="prompt-form"><input id="prompt" aria-label="Describe a workflow change" placeholder="e.g. Add a step to summarize feedback by sentiment..." required><button type="submit" aria-label="Apply workflow instruction">↑</button></form><label class="assistant-ai" id="assistant-ai" hidden><input type="checkbox" id="use-ai"> Use the AI model of the connected server. Your instruction and this workflow are sent to it.</label><p class="assistant-reply" id="assistant-reply" role="status" aria-live="polite"></p><div class="assistant-foot">✧ &nbsp; Try “add a notification to Sales after step 2”, “show the steps”, “rename step 2 to Triage” or “delete the last step” <span>Natural language, meet workflow magic.</span></div></div></div>
         </section>
+        <section id="library-view" class="view hidden"></section>
         <section id="activity-view" class="view hidden"></section>
         <section id="evaluation-view" class="view hidden"></section>
         <section id="monitor-view" class="view hidden"></section>
         <section id="test-view" class="view hidden"></section>
         <section id="memory-view" class="view hidden"></section>
+        <section id="automation-view" class="view hidden"></section>
       </div>
     </main>
   </div>
   <dialog id="modal"><div class="modal-header"><h2 id="modal-title"></h2><button class="icon-button" id="close-modal" aria-label="Close">×</button></div><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="versions.js"></script>
+  <script src="cron.js"></script>
+  <script src="sandbox.js"></script>
+  <script src="schema.js"></script>
   <script src="memory.js"></script>
+  <script src="versions.js"></script>
+  <script src="history.js"></script>
   <script src="runner.js"></script>
+  <script src="templates.js"></script>
   <script src="nl2flow.js"></script>
+  <script src="panels.js"></script>
   <script src="app.js"></script>
 <p style="text-align:center;padding:12px"><a href="https://github.com/sponsors/charles2ke">❤️ Sponsor on GitHub</a></p></body>
 </html>

@@ -61,6 +61,32 @@ test('create: builds several steps from one instruction in order', () => {
   assert.match(result.message, /^Added 4 steps: /);
 });
 
+test('create: explicit leading step types take precedence over task keywords', () => {
+  for (const [prompt, types] of [
+    ['add a loop over the output', ['loop', 'merge']],
+    ['add an approval step if feedback is negative', ['approval']],
+    ['add a code step for a message', ['code']],
+    ['add a code step if output is empty', ['code']],
+    ['add an approval step if output is empty', ['approval']],
+  ]) {
+    const result = run(prompt, { name: '', steps: [] });
+    assert.equal(result.ok, true, prompt);
+    assert.deepEqual(result.workflow.steps.map(step => step.type), types, prompt);
+  }
+  assert.equal(NL2Flow.typeOf('loop over the output'), 'action');
+  assert.equal(NL2Flow.findStep([{ id: 'a', type: 'action', name: 'Notify' }], 'loop over the output').index, 0);
+});
+
+test('create: refuses a duplicate error path', () => {
+  const existing = { name: '', steps: [
+    { id: 't', type: 'trigger', name: 'Start' },
+    { id: 'e', type: 'error', name: 'If something fails' },
+  ] };
+  assert.equal(run('add an error path', existing).ok, false);
+  assert.match(run('add an error path', existing).error, /already has an error path/i);
+  assert.match(run('add an error path, then an error path', { name: '', steps: [] }).error, /already has an error path/i);
+});
+
 test('read: lists the steps or describes and selects one without changing anything', () => {
   const source = workflow();
   const all = run('show the steps', source);
@@ -128,6 +154,17 @@ test('delete: removes the referenced step and selects a neighbour', () => {
   assert.deepEqual(names(wordSubstring), ['Lasting']);
 });
 
+test('delete: removing an error path removes its handler steps', () => {
+  const source = { name: 'W', steps: [
+    { id: 'start', type: 'trigger', name: 'Start' },
+    { id: 'error', type: 'error', name: 'On error' },
+    { id: 'alert', type: 'action', name: 'Alert' },
+  ] };
+  const result = run('delete the error path', source);
+  assert.deepEqual(result.workflow.steps.map(step => step.id), ['start']);
+  assert.match(result.message, /handler steps/);
+});
+
 test('reports instructions it cannot apply instead of guessing', () => {
   assert.equal(run('hello').ok, false);
   assert.equal(run('').error, NL2Flow.HINT);
@@ -187,4 +224,29 @@ test('adds memory steps and sets their key', () => {
   const keyToSuccess = { name: '', steps: [{ id: 'k', type: 'agent', name: 'Key to success', description: '', config: '' }] };
   assert.equal(run('set Key to success instructions to hi', keyToSuccess).workflow.steps[0].config, 'hi');
   assert.equal(run('set the name of Send to team to Alert').workflow.steps[3].name, 'Alert');
+});
+
+test('adds branches, loops and other flow steps with the steps that close them', () => {
+  const types = result => result.workflow.steps.slice(4).map(step => step.type);
+  assert.deepEqual(types(run('add a branch')), ['condition', 'else', 'merge']);
+  assert.equal(run('add a branch').workflow.steps[4].otherwise, 'branch');
+  const loop = run('add a loop');
+  assert.deepEqual(types(loop), ['loop', 'merge']);
+  assert.equal(loop.message, 'Added 2 steps: “For each item”, “Merge”.');
+  for (const [prompt, type] of [['add an approval step', 'approval'], ['add a code step', 'code'], ['add a sub-workflow', 'workflow'], ['add an error path', 'error']]) assert.deepEqual(types(run(prompt)), [type], prompt);
+  assert.equal(run('delete the loop', loop.workflow).workflow.steps.length, 4);
+  assert.deepEqual(types(run('add a notification to Sales', run('add an error path').workflow)), ['action', 'error']);
+});
+
+test('reads condition rules and says when it cannot', () => {
+  const pick = ({ left, operator, right }) => ({ left, operator, right });
+  const added = run('add a condition if feedback contains "very urgent"').workflow.steps[4];
+  assert.deepEqual(pick(added), { left: '{{feedback}}', operator: 'contains', right: 'very urgent' });
+  assert.equal(added.name, 'Check feedback');
+  const changed = run('set the rule of step 3 to {{feedback.total}} is greater than 100');
+  assert.deepEqual(pick(changed.workflow.steps[2]), { left: '{{feedback.total}}', operator: 'greater', right: '100' });
+  const unclear = run('set the rule of step 3 to only happy customers');
+  assert.equal(unclear.workflow.steps[2].config, 'only happy customers');
+  assert.equal(unclear.workflow.steps[2].operator, undefined);
+  assert.match(unclear.message, /only a note/);
 });

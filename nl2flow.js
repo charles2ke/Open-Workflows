@@ -5,10 +5,9 @@
 // call an AI model. Loaded by the page as a classic script (exposed as
 // `WorkflowNL2Flow`) and by Node tests via require.
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.WorkflowNL2Flow = api;
-})(typeof self !== 'undefined' ? self : this, () => {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./schema'));
+  else root.WorkflowNL2Flow = factory(root.WorkflowSchema);
+})(typeof self !== 'undefined' ? self : this, Schema => {
   const MAX_NAME_LENGTH = 80;
   const HINT = 'Try “add a condition after step 1”, “show the steps”, “rename step 2 to Triage” or “delete the last step”.';
   const TEMPLATES = {
@@ -17,15 +16,32 @@
     condition: ['Check feedback', 'Continue when the feedback contains text.', 'Continue if feedback is not empty'],
     action: ['Send notification', 'Prepare a notification.', 'Team'],
     memory: ['Remember result', 'Save the output so the next run can see it.', 'Last result'],
+    else: ['Otherwise', 'Runs when the condition does not pass.', ''],
+    merge: ['Merge', 'Paths continue together from here.', ''],
+    loop: ['For each item', 'Repeat the steps up to Merge for every item.', '{{output}}'],
+    code: ['Transform with code', 'Change the output with JavaScript.', 'return input.trim();'],
+    approval: ['Ask for approval', 'Wait for a person to approve or reject.', 'Continue with this result?\n{{output}}'],
+    workflow: ['Run another workflow', 'Use a workflow from your library as a step.', ''],
+    error: ['If something fails', 'The steps below run when a step fails.', ''],
   };
-  const LABELS = { trigger: 'Trigger', agent: 'AI agent', condition: 'Condition', action: 'Action', memory: 'Memory' };
+  const LABELS = { trigger: 'Trigger', agent: 'AI agent', condition: 'Condition', action: 'Action', memory: 'Memory', else: 'Otherwise', merge: 'Merge', loop: 'Loop', code: 'Code', approval: 'Approval', workflow: 'Sub-workflow', error: 'Error path' };
   const TYPE_WORDS = [
     ['condition', /\b(conditions?|check\w*|filter\w*|if|branch\w*)\b/],
     ['action', /\b(notif\w*|notify|messages?|send\w*|e-?mail\w*|slack|actions?|output\w*|post\w*)\b/],
     ['trigger', /\b(triggers?|start\w*|receiv\w*|webhooks?)\b/],
     ['memory', /\b(memory|memories|remember\w*|recall\w*)\b/],
     ['agent', /\b(summar\w*|agents?|ai|analy\w*|sentiment|classif\w*|translat\w*|extract\w*)\b/],
+    ['approval', /\b(approvals?|approve)\b/],
+    ['loop', /\b(loops?|for each|iterate|repeat)\b/],
+    ['workflow', /\bsub-?\s?workflows?\b/],
+    ['error', /\berror (?:path|handler|handling)\b/],
+    ['merge', /\b(merge|rejoin)\b/],
+    ['else', /\b(otherwise|else)\b/],
+    ['code', /\b(code|javascript|script|transform)\b/],
   ];
+  const LEADING_TYPE = /^(?:(?:a|an|the|another)\s+)?(conditions?|branches|branch|actions?|notifications?|messages?|e-?mails?|triggers?|webhooks?|memory|memories|(?:ai\s+)?agents?|approvals?|loops?|sub-?\s?workflows?|error\s+(?:path|handler|handling)|merge|otherwise|else|code|javascript|script)\b/i;
+  const RULE = /^(?:continue\s+)?(?:(?:if|when|that|whether)\s+)?(?:the\s+)?(feedback|output|\{\{[^{}]+\}\})\s+(is not empty|is empty|does not contain|contains|does not equal|equals|is greater than|is more than|is less than|matches pattern|matches)\s*(.*)$/i;
+  const RULE_OPERATORS = { 'is not empty': '', 'is empty': 'empty', 'does not contain': 'not_contains', contains: 'contains', 'does not equal': 'not_equals', equals: 'equals', 'is greater than': 'greater', 'is more than': 'greater', 'is less than': 'less', 'matches pattern': 'matches', matches: 'matches' };
   const VERBS = [
     ['create', /\b(add|create|insert|append|new)\b/],
     ['read', /\b(list|show|read|describe|view|display|what|which|select|open|find)\b/],
@@ -46,6 +62,16 @@
   const clean = value => value.trim().replace(/^(?:the|a|an)\s+/i, '').replace(/[\s.!?]+$/, '').trim();
   const fieldOf = word => (/^(name|title)$/.test(word) ? 'name' : word === 'description' ? 'description' : 'config');
   const fieldLabel = { name: 'name', description: 'description', config: 'settings' };
+
+  // Reads “feedback contains urgent” as a condition's test, or returns null.
+  function parseRule(value) {
+    const match = RULE.exec(text(value).trim());
+    if (!match) return null;
+    const operator = RULE_OPERATORS[match[2].toLowerCase()];
+    const right = match[3].trim().replace(/^["“](.*)["”]$/, '$1');
+    if ((operator === '' || operator === 'empty') === Boolean(right)) return null;
+    return { left: match[1].startsWith('{{') ? match[1] : `{{${match[1].toLowerCase()}}}`, operator, right };
+  }
 
   function typeOf(value) {
     const lower = text(value).toLowerCase();
@@ -142,6 +168,12 @@
       rest = rest.replace(/\bat\s+the\s+(?:end|bottom)\b/i, ' ').trim();
     }
     let name = null;
+    const explicitType = rest.match(LEADING_TYPE)?.[1];
+    // “a condition if feedback contains "urgent"”: the quote is a value, not a name.
+    const ruleText = rest.match(/\b(?:if|when|that|whether)\s+(.+)$/i);
+    const rule = ruleText && (explicitType ? typeOf(explicitType) : typeOf(rest.slice(0, ruleText.index))) === 'condition' ? parseRule(ruleText[1].replace(new RegExp(QUOTE, 'g'), (_, n) => `"${quotes[n]}"`)) : null;
+    const ruleWords = rule ? `Continue if ${ruleText[1].replace(new RegExp(QUOTE, 'g'), (_, n) => quotes[n])}` : '';
+    if (rule) rest = rest.slice(0, ruleText.index);
     const quoted = rest.match(QUOTE);
     if (quoted) {
       name = quotes[quoted[1]];
@@ -153,8 +185,9 @@
     const kindPhrase = rest.split(/\b(?:to|for|that|which)\b/i, 1)[0];
     const kindType = typeOf(kindPhrase);
     const intent = rest.match(/\b(?:memory|memories|remember\w*|recall\w*|actions?|notif\w*|messages?|send\w*|e-?mail\w*|slack|post\w*)\b/i);
-    const type = kindType || (intent && typeOf(intent[0])) || typeOf(rest) || (name && typeOf(name));
+    const type = (explicitType && typeOf(explicitType)) || kindType || (intent && typeOf(intent[0])) || typeOf(rest) || (name && typeOf(name));
     if (!type) return { error: `Couldn't tell what kind of step to add from ${quoteMark(clause.trim())}. Add a trigger, summary, condition, notification or memory.` };
+    const branches = type === 'condition' && /\bbranch(?:es|ing)?\b/i.test(rest);
     let [defaultName, description, config] = TEMPLATES[type];
     if (type === 'action') {
       const connectors = [...rest.matchAll(/\b(?:to|for)\s+(?:the\s+)?/gi)];
@@ -172,8 +205,10 @@
       const task = rest.match(/\b(?:to|that|which)\s+(.+)$/i);
       if (task) config = `${capitalize(task[1].trim())}.`;
     }
-    const step = { id: makeId(), type, name: (name || defaultName).trim().slice(0, MAX_NAME_LENGTH) || defaultName, description, config };
-    return { step, at };
+    const step = { id: makeId(), type, name: (name || defaultName).trim().slice(0, MAX_NAME_LENGTH) || defaultName, description, config: ruleWords || config, ...rule, ...(branches ? { otherwise: 'branch' } : {}) };
+    // Branches and loops are added with the steps that close them.
+    const closing = (branches ? ['else', 'merge'] : type === 'loop' ? ['merge'] : []).map(kind => { const [title, about, setting] = TEMPLATES[kind]; return { id: makeId(), type: kind, name: title, description: about, config: setting }; });
+    return { steps: [step, ...closing], at };
   }
 
   function create(body, workflow, quotes, makeId) {
@@ -185,9 +220,13 @@
     for (const clause of clauses) {
       const result = createClause(clause, steps, quotes, makeId);
       if (result.error) return { ok: false, error: result.error };
-      const index = result.at ?? next ?? steps.length;
-      steps.splice(index, 0, result.step);
-      added.push(result.step);
+      if (result.steps.some(step => step.type === 'error') && steps.some(step => step.type === 'error')) {
+        return { ok: false, error: 'This workflow already has an error path.' };
+      }
+      const index = result.at ?? next ?? Schema.endOf(steps);
+      steps.splice(index, 0, ...result.steps);
+      added.push(...result.steps);
+      // Steps that follow a new branch or loop in the same instruction go inside it.
       next = index + 1;
     }
     const names = added.map(step => quoteMark(step.name)).join(', ');
@@ -278,18 +317,25 @@
     const found = findStep(steps, refText, quotes);
     if (found.error) return { ok: false, error: found.error };
     const step = { ...steps[found.index], [field]: field === 'name' ? value.slice(0, MAX_NAME_LENGTH) : value };
-    const changed = step[field] !== steps[found.index][field];
+    let note = '';
+    if (field === 'config' && step.type === 'condition') {
+      const rule = parseRule(value);
+      if (rule) Object.assign(step, rule);
+      else note = ' This text is only a note: choose the test in Step details, or say, for example, “feedback contains urgent”.';
+    }
+    const changed = Object.keys(step).some(key => step[key] !== steps[found.index][key]);
     steps[found.index] = step;
-    return { ok: true, action: 'update', changed, workflow: { ...workflow, steps }, selectedId: step.id, message: field === 'name' ? `Renamed step ${found.index + 1} to ${quoteMark(step.name)}.` : `Updated the ${fieldLabel[field]} of ${quoteMark(step.name)}.` };
+    return { ok: true, action: 'update', changed, workflow: { ...workflow, steps }, selectedId: step.id, message: field === 'name' ? `Renamed step ${found.index + 1} to ${quoteMark(step.name)}.` : `Updated the ${fieldLabel[field]} of ${quoteMark(step.name)}.${note}` };
   }
 
   function remove(body, workflow, quotes) {
-    const steps = workflow.steps.slice();
     if (!body.trim()) return { ok: false, error: 'Say which step to delete, for example “delete step 3”.' };
-    const found = findStep(steps, body, quotes);
+    const found = findStep(workflow.steps, body, quotes);
     if (found.error) return { ok: false, error: found.error };
-    const [step] = steps.splice(found.index, 1);
-    return { ok: true, action: 'delete', changed: true, workflow: { ...workflow, steps }, selectedId: steps[Math.min(found.index, steps.length - 1)]?.id ?? null, message: `Deleted ${quoteMark(step.name)}.` };
+    const step = workflow.steps[found.index];
+    const steps = Schema.removeStep(workflow.steps, found.index);
+    const more = steps.length < workflow.steps.length - 1 ? (step.type === 'error' ? ' and its handler steps' : ' and the steps that closed it') : '';
+    return { ok: true, action: 'delete', changed: true, workflow: { ...workflow, steps }, selectedId: steps[Math.min(found.index, steps.length - 1)]?.id ?? null, message: `Deleted ${quoteMark(step.name)}${more}.` };
   }
 
   // Interprets one instruction against `workflow` ({ name, steps }) without
@@ -313,5 +359,5 @@
     return remove(rest, source, quotes);
   }
 
-  return { HINT, TEMPLATES, MAX_NAME_LENGTH, typeOf, findStep, interpret };
+  return { HINT, TEMPLATES, LABELS, parseRule, MAX_NAME_LENGTH, typeOf, findStep, interpret };
 });

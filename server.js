@@ -5,11 +5,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const Automation = require('./automation');
 
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/cron.js': ['cron.js', 'text/javascript; charset=utf-8'],
+  '/sandbox.js': ['sandbox.js', 'text/javascript; charset=utf-8'],
+  '/schema.js': ['schema.js', 'text/javascript; charset=utf-8'],
+  '/history.js': ['history.js', 'text/javascript; charset=utf-8'],
+  '/templates.js': ['templates.js', 'text/javascript; charset=utf-8'],
+  '/panels.js': ['panels.js', 'text/javascript; charset=utf-8'],
   '/versions.js': ['versions.js', 'text/javascript; charset=utf-8'],
   '/memory.js': ['memory.js', 'text/javascript; charset=utf-8'],
   '/runner.js': ['runner.js', 'text/javascript; charset=utf-8'],
@@ -122,6 +129,7 @@ function matchesETag(header, etag) {
 
 function createServer(options = {}) {
   const { assets, headers, embedHeaders } = loadAssets(options.root);
+  const { automation = null } = options;
   let shuttingDown = false;
   const startedAt = Date.now();
   const statusCounts = new Map();
@@ -180,6 +188,13 @@ function createServer(options = {}) {
         embed = pathname === '/' && url.searchParams.has('embed');
       } catch {
         send(request, response, 400, 'Bad request');
+        return;
+      }
+
+      if (automation?.handles(pathname)) {
+        automation.handle(request, pathname, (status, value, extra) => {
+          if (!response.headersSent && !response.destroyed) send(request, response, status, JSON.stringify(value), { 'Content-Type': 'application/json; charset=utf-8', ...extra });
+        });
         return;
       }
 
@@ -268,17 +283,19 @@ function createServer(options = {}) {
 }
 
 function startWorker(port, announce) {
-  const server = createServer();
+  const automation = Automation.fromEnvironment(process.env, workerCount());
+  const server = createServer({ automation });
   server.on('error', error => {
     console.error(`Server error: ${error.message}`);
     process.exit(1);
   });
   server.listen(port, () => {
-    if (announce) console.log(`Open Workflows running on http://localhost:${port}`);
+    automation?.start();
+    if (announce) console.log(`Open Workflows running on http://localhost:${port}${automation ? ' with automation' : ''}`);
   });
   const stop = async signal => {
     if (announce) console.log(`Received ${signal}, shutting down`);
-    await server.shutdown();
+    await Promise.all([server.shutdown(), automation?.stop()]);
     process.exit(0);
   };
   process.once('SIGTERM', () => stop('SIGTERM'));
@@ -334,6 +351,10 @@ function startPrimary(port, count) {
 if (require.main === module) {
   const port = process.env.PORT || 3000;
   const count = workerCount();
+  if (process.env.AUTOMATION_TOKEN && count > 1) {
+    console.error('Automation needs a single process: set WEB_CONCURRENCY to 1');
+    process.exit(1);
+  }
   if (count > 1 && cluster.isPrimary) startPrimary(port, count);
   else startWorker(port, !cluster.isWorker);
 }

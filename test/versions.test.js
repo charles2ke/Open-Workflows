@@ -118,3 +118,10 @@ test('keeps the restored version at the limit', () => {
   assert.equal(Versions.baseVersion(fresh).id, 'legacy');
   assert.throws(() => Versions.restoreVersion(fresh, 'missing'), /Version not found/);
 });
+
+test('notices changes to any step setting', () => {
+  const before = { name: 'W', steps: [{ id: 'a', type: 'action', name: 'A', description: '', config: '' }] };
+  const after = { name: 'W', steps: [{ ...before.steps[0], kind: 'http', url: 'https://a.example' }] };
+  assert.deepEqual(Versions.diffWorkflows(before, after).edited, ['A']);
+  assert.deepEqual(Versions.diffWorkflows(before, { name: 'W', steps: [{ ...before.steps[0], kind: '' }] }).edited, []);
+});
