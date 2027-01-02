@@ -451,6 +451,14 @@ test('waiting-run journals stay within the aggregate action-response limit', asy
   assert.equal(calls, 990, 'resuming reuses the bounded responses instead of repeating actions');
 });
 
+test('a preview does not list values again that it saved before an approval', () => {
+  const workflow = [start('old'), step('memory', 'Before', 'early'), step('approval', 'Review', 'Approve?'), step('memory', 'After', 'late')];
+  const waiting = Runner.runSteps(workflow, undefined, { approvals: 'ask' });
+  assert.deepEqual(waiting.remembered, [{ key: 'early', value: 'old' }]);
+  const resumed = Runner.runSteps(workflow, undefined, { approvals: 'ask', journal: [...waiting.journal, { ok: true, approved: true }] });
+  assert.deepEqual(resumed.remembered, [{ key: 'late', value: 'old' }]);
+});
+
 test('sub-workflows return their output', () => {
   const helper = { name: 'Helper', steps: [start(), step('action', 'Inner', 'inner'), step('memory', 'Keep', 'key')] };
   const workflow = [start('x'), step('workflow', 'Call', 'helper', { input: '<{{feedback}}>' }), step('action', 'End', 'end')];

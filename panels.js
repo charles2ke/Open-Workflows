@@ -315,10 +315,9 @@ function finishRun(run, result, snapshot) {
   Object.assign(run, { status: result.status, steps: result.steps, output: cut(result.output), ...(result.failure ? { failure: `${result.failure.step}: ${result.failure.message}` } : {}) });
   const waiting = result.status === 'Waiting';
   if (waiting) run.waiting = result.waiting.message;
-  else {
-    delete run.waiting;
-    for (const { key, value } of result.remembered) state.memory = Memory.remember(state.memory, key, value);
-  }
+  else delete run.waiting;
+  // Also saved when the run waits, so a later approval cannot replace newer values.
+  for (const { key, value } of result.remembered) state.memory = Memory.remember(state.memory, key, value);
   const calls = new Set(Schema.dependencies(snapshot.steps, snapshot.workflows));
   const details = { id: run.id, trace: compactTrace(result.trace), more: Math.max(result.trace.length - MAX_TRACE, 0), ...(waiting ? { pending: { ...snapshot, workflows: snapshot.workflows.filter(item => calls.has(item)), journal: result.journal } } : {}) };
   let kept = true;

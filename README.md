@@ -660,6 +660,9 @@ summary it produced:
   of the step before it under that key, replacing the value saved before, and
   passes the output on unchanged. Its result shows the value that was saved
   before, or `(none)` the first time. Keys are matched without regard to case.
+- **Approvals in the browser.** Values saved before an **Approval** step are
+  stored when the run starts to wait, even if it is later rejected. Answering the
+  approval does not save them again, so newer values are not replaced.
 - **Live test and debugging** show what a Memory step would save and the value
   saved before, but do not change memory, so you can test freely.
 - **Manage memory** in the **Memory** tab: see each key, its value and when it

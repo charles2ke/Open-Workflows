@@ -143,3 +143,45 @@ test('a failed initial preview save removes its placeholder run', () => {
   finishRun(run, { status: 'Completed', steps: [], output: 'done', trace: [], remembered: [], journal: [] }, { steps: [], workflows: [], memory: [], input: '' });
   assert.deepEqual(state.runs, []);
 });
+
+test('approving an older preview keeps memory saved by a later preview', () => {
+  const Runner = require('../runner');
+  const Memory = require('../memory');
+  const start = source.indexOf('function finishRun(');
+  const end = source.indexOf('\nconst TRACE_OK', start);
+  const step = (type, name, config) => ({ id: name, type, name, description: '', config });
+  const steps = [step('trigger', 'Start', 'x'), step('memory', 'Keep', 'last'), step('approval', 'Review', 'Approve?')];
+  const state = { runs: [], memory: [] };
+  let details = [];
+  const context = {
+    state,
+    Runner,
+    Memory,
+    cut: value => value,
+    MAX_TRACE: 100,
+    Schema: { dependencies: () => [] },
+    compactTrace: trace => trace,
+    writeRunDetails: entries => { details = entries; return true; },
+    readRunDetails: () => details,
+    trimRunHistory: runs => runs,
+    save: () => true,
+    dropRunDetails() {},
+    currentView: '',
+    render() {},
+    toast() {},
+  };
+  const { finishRun, decideRun } = vm.runInNewContext(`${source.slice(start, end)}\n;({ finishRun, decideRun })`, context);
+  const preview = input => {
+    const run = { id: input };
+    state.runs = [run, ...state.runs];
+    const result = Runner.runSteps(steps, input, { memory: state.memory, approvals: 'ask' });
+    finishRun(run, result, { steps, workflows: [], memory: state.memory, input });
+    return run;
+  };
+  const older = preview('old');
+  assert.equal(Memory.recall(state.memory, 'last').value, 'old');
+  preview('new');
+  decideRun(older, true, '');
+  assert.equal(older.status, 'Completed');
+  assert.equal(Memory.recall(state.memory, 'last').value, 'new');
+});
